@@ -1,0 +1,37 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local runtime data (databases and uploaded prescription images)
+data/
+uploads/
+backend/data/
+backend/uploads/
+frontend/data/
+frontend/uploads/
+*.db
+*.db-journal
+
+# Frontend build output and tooling
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Test artifacts
+frontend/test-results/
+frontend/playwright-report/
+
+# Editor, OS and local agent folders
+.DS_Store
+.idea/
+.vscode/
+.agents/
+.aws/
+.codex/
