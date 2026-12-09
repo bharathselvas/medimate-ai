@@ -63,10 +63,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               children: [
                 _Greeting(
                   profile: profile,
-                  onProfile: () => context.go('/profile'),
                   onRetryProfile: () => ref.invalidate(profileProvider),
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
                 SectionHeading(
                   'Today’s schedule',
                   trailing: TextButton(
@@ -75,6 +74,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     child: const Text('View reminders'),
                   ),
                 ),
+                const SizedBox(height: 4),
+                _AdherenceSummary(doses: doses),
                 const SizedBox(height: 8),
                 _TodaySchedule(
                   doses: doses,
@@ -83,16 +84,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       context.push('/local-dose-events/${dose.id}'),
                   onReminders: () => context.push('/reminders'),
                 ),
-                const SizedBox(height: 20),
-                SectionHeading('Today’s progress'),
-                const SizedBox(height: 8),
-                _AdherenceSummary(doses: doses),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
                 SectionHeading(
                   'Active medicines',
-                  trailing: TextButton(
-                    onPressed: () => context.go('/medicines'),
-                    child: const Text('View all'),
+                  trailing: IconButton(
+                    key: const Key('home-action-add-medicine'),
+                    tooltip: 'Add medicine',
+                    onPressed: () => context.push('/medicines/new'),
+                    icon: const Icon(Icons.add_circle_outline),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -101,10 +100,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   onRetry: () => ref.invalidate(medicationsProvider),
                   onOpenMedicine: (medication) =>
                       context.push('/medicines/${medication.id}'),
-                  onAddMedicine: () => context.push('/medicines/new'),
                   onMedicines: () => context.go('/medicines'),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
                 SectionHeading(
                   'Stock and refill alerts',
                   trailing: TextButton(
@@ -120,7 +118,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       context.push('/medicines/${item.medicationId}'),
                   onManage: () => context.go('/medicines'),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
                 SectionHeading(
                   'Safety overview',
                   trailing: TextButton(
@@ -133,15 +131,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   safety: safety,
                   onRetry: () => ref.invalidate(safetyAssessmentProvider),
                   onOpenSafety: () => context.go('/safety'),
-                ),
-                const SizedBox(height: 20),
-                _QuickActions(
-                  onAddMedicine: () => context.push('/medicines/new'),
-                  onMedicines: () => context.go('/medicines'),
-                  onAssistant: () => context.go('/assistant'),
-                  onReminders: () => context.push('/reminders'),
-                  onScan: () => context.push('/prescriptions/scan'),
-                  onPrescriptionHistory: () => context.push('/prescriptions'),
                 ),
               ],
             ),
@@ -164,10 +153,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ..hideCurrentSnackBar()
         ..showSnackBar(
           const SnackBar(
-            content: Text(
-              'Some dashboard information could not be refreshed. '
-              'Failed sections are marked below.',
-            ),
+            content: Text('Some sections could not refresh. Try again below.'),
           ),
         );
     }
@@ -184,14 +170,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 }
 
 class _Greeting extends StatelessWidget {
-  const _Greeting({
-    required this.profile,
-    required this.onProfile,
-    required this.onRetryProfile,
-  });
+  const _Greeting({required this.profile, required this.onRetryProfile});
 
   final AsyncValue<HealthProfile?> profile;
-  final VoidCallback onProfile;
   final VoidCallback onRetryProfile;
 
   @override
@@ -215,123 +196,15 @@ class _Greeting extends StatelessWidget {
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
-        const SizedBox(height: 6),
-        Text(
-          'Your care, in one place.',
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
         if (profile.hasError)
           TextButton.icon(
             onPressed: onRetryProfile,
             icon: const Icon(Icons.person_outline),
-            label: const Text('Profile details unavailable · Retry'),
-          )
-        else
-          TextButton.icon(
-            key: const Key('home-profile-link'),
-            onPressed: onProfile,
-            icon: const Icon(Icons.person_outline),
-            label: const Text('View profile'),
+            label: const Text('Profile unavailable · Retry'),
           ),
       ],
     );
   }
-}
-
-class _QuickActions extends StatelessWidget {
-  const _QuickActions({
-    required this.onAddMedicine,
-    required this.onMedicines,
-    required this.onAssistant,
-    required this.onReminders,
-    required this.onScan,
-    required this.onPrescriptionHistory,
-  });
-
-  final VoidCallback onAddMedicine;
-  final VoidCallback onMedicines;
-  final VoidCallback onAssistant;
-  final VoidCallback onReminders;
-  final VoidCallback onScan;
-  final VoidCallback onPrescriptionHistory;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Quick actions', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _ActionButton(
-                key: const Key('home-action-add-medicine'),
-                label: 'Add medicine',
-                icon: Icons.add_circle_outline,
-                onPressed: onAddMedicine,
-              ),
-              _ActionButton(
-                key: const Key('home-action-medicines'),
-                label: 'My medicines',
-                icon: Icons.medication_outlined,
-                onPressed: onMedicines,
-              ),
-              _ActionButton(
-                key: const Key('home-action-assistant'),
-                label: 'AI Assistant',
-                icon: Icons.chat_bubble_outline,
-                onPressed: onAssistant,
-              ),
-              _ActionButton(
-                key: const Key('home-action-reminders'),
-                label: 'Reminders',
-                icon: Icons.notifications_outlined,
-                onPressed: onReminders,
-              ),
-              _ActionButton(
-                key: const Key('home-action-scan-prescription'),
-                label: 'Scan prescription',
-                icon: Icons.document_scanner_outlined,
-                onPressed: onScan,
-              ),
-              _ActionButton(
-                key: const Key('home-action-prescription-history'),
-                label: 'Prescription history',
-                icon: Icons.receipt_long_outlined,
-                onPressed: onPrescriptionHistory,
-              ),
-            ],
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _ActionButton extends StatelessWidget {
-  const _ActionButton({
-    required super.key,
-    required this.label,
-    required this.icon,
-    required this.onPressed,
-  });
-
-  final String label;
-  final IconData icon;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) => OutlinedButton.icon(
-    onPressed: onPressed,
-    icon: Icon(icon),
-    label: Text(label),
-  );
 }
 
 class _TodaySchedule extends StatelessWidget {
@@ -366,12 +239,7 @@ class _TodaySchedule extends StatelessWidget {
                   color: Theme.of(context).colorScheme.primary,
                 ),
                 const SizedBox(width: 12),
-                const Expanded(
-                  child: Text(
-                    'No dose records for today. Your schedule will appear here '
-                    'when dose events are generated from your local schedule.',
-                  ),
-                ),
+                const Expanded(child: Text('No doses scheduled for today.')),
               ],
             ),
           ),
@@ -458,32 +326,13 @@ class _AdherenceSummary extends StatelessWidget {
         'Missed': items.where((dose) => dose.status == 'missed').length,
         'Remaining': items.where((dose) => dose.status == 'scheduled').length,
       };
-      return Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final entry in counts.entries)
-                    _ProgressChip(label: entry.key, count: entry.value),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                items.isEmpty
-                    ? 'Adherence details will appear when local dose records exist.'
-                    : 'Counts reflect today’s dose records. Remaining means the dose status is still scheduled.',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
+      return Wrap(
+        spacing: 8,
+        runSpacing: 0,
+        children: [
+          for (final entry in counts.entries)
+            _ProgressChip(label: entry.key, count: entry.value),
+        ],
       );
     },
   );
@@ -507,14 +356,12 @@ class _ActiveMedicines extends StatelessWidget {
     required this.medications,
     required this.onRetry,
     required this.onOpenMedicine,
-    required this.onAddMedicine,
     required this.onMedicines,
   });
 
   final AsyncValue<List<Medication>> medications;
   final VoidCallback onRetry;
   final ValueChanged<Medication> onOpenMedicine;
-  final VoidCallback onAddMedicine;
   final VoidCallback onMedicines;
 
   @override
@@ -528,18 +375,9 @@ class _ActiveMedicines extends StatelessWidget {
       final active = items.where((item) => item.status == 'active').toList();
       if (active.isEmpty) {
         return Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                const Expanded(child: Text('Your medication list is empty.')),
-                TextButton.icon(
-                  onPressed: onAddMedicine,
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add'),
-                ),
-              ],
-            ),
+          child: const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text('No medicines added yet.'),
           ),
         );
       }
@@ -553,7 +391,6 @@ class _ActiveMedicines extends StatelessWidget {
               title: Text(
                 '${active.length} active ${active.length == 1 ? 'medicine' : 'medicines'}',
               ),
-              subtitle: const Text('From your current medication records'),
             ),
             for (final medication in visible)
               ListTile(
@@ -572,7 +409,7 @@ class _ActiveMedicines extends StatelessWidget {
                         if (medication.frequency?.isNotEmpty == true)
                           medication.frequency!,
                       ].join(' · ').isEmpty
-                      ? 'Details not recorded'
+                      ? 'No details added'
                       : [
                           if (medication.strength?.isNotEmpty == true)
                             medication.strength!,
@@ -617,9 +454,7 @@ class _LowStockSection extends StatelessWidget {
       if (items.isEmpty) {
         return const _InformationCard(
           icon: Icons.inventory_2_outlined,
-          message:
-              'No local low-stock records were found. This does not '
-              'estimate stock for medicines without stock information.',
+          message: 'No low-stock alerts. Medicines without stock data are not included.',
         );
       }
       final visible = items.take(4).toList();
@@ -701,8 +536,7 @@ class _SafetySummary extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 assessment.findingCount == 0
-                    ? 'No findings were returned by the available checks. '
-                          'This is not a medical clearance.'
+                    ? 'No findings returned. This is not medical clearance.'
                     : '${assessment.findingCount} finding${assessment.findingCount == 1 ? '' : 's'} returned. '
                           'Review details in the Safety dashboard.',
               ),
@@ -910,10 +744,10 @@ String _stockDescription(MedicationStock stock) {
 }
 
 String _interactionStatus(String status) => switch (status) {
-  'unavailable' => 'Interaction checking unavailable. Medication interactions could not be verified.',
-  'unresolved' => 'Interaction check incomplete because one or more medication identities are unresolved.',
-  'records_found' => 'Interaction records were returned. Review the Safety dashboard for details.',
-  'no_verified_record' => 'No verified interaction record was returned; this does not confirm the combination is safe.',
+  'unavailable' => 'Interactions could not be verified.',
+  'unresolved' => 'Interaction check incomplete; identities unresolved.',
+  'records_found' => 'Interaction records found. Review Safety for details.',
+  'no_verified_record' => 'No verified record found; safety is not confirmed.',
   _ => 'Interaction check status: ${_readable(status)}',
 };
 

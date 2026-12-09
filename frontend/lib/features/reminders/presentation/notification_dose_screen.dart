@@ -55,8 +55,7 @@ class _NotificationDoseScreenState
         builder: (context) => AlertDialog(
           title: Text('Change dose to ${_capitalize(status)}?'),
           content: const Text(
-            'This will update the local dose record and its stock ledger in '
-            'one operation. Dose history will be preserved.',
+            'This updates the dose and stock ledger. Dose history stays available.',
           ),
           actions: [
             TextButton(

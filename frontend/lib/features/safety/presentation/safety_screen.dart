@@ -92,7 +92,7 @@ class _SafetyDashboard extends StatelessWidget {
                   icon: Icons.help_outline,
                 ),
                 _MetricCard(
-                  label: 'Checks performed or partial',
+                  label: 'Checks reported',
                   value: assessment.checksPerformed.length,
                   icon: Icons.fact_check_outlined,
                 ),
@@ -134,11 +134,7 @@ class _SafetyDashboard extends StatelessWidget {
             const SizedBox(height: 8),
             const _InformationCard(
               icon: Icons.info_outline,
-              message:
-                  'This review compares recorded allergy names only against '
-                  'explicitly reviewed RxNorm ingredients. Exact name matches '
-                  'are possible matches, not a verified allergy assessment. '
-                  'Unmatched or missing entries do not rule out allergy risk.',
+              message: 'Name matches are possible, not verified. Unmatched entries do not rule out allergy risk.',
             ),
             const SizedBox(height: 8),
             if (assessment.allergyFindings.isEmpty)
@@ -156,10 +152,7 @@ class _SafetyDashboard extends StatelessWidget {
               const SizedBox(height: 8),
               const _InformationCard(
                 icon: Icons.help_outline,
-                message:
-                    'These records were not confidently matched to a verified '
-                    'ingredient identity. Checks that depend on identity may '
-                    'be incomplete. Unresolved records are not considered safe.',
+                message: 'Unmatched identities can leave checks incomplete. They are not considered safe.',
               ),
               for (final unresolved
                   in assessment.unresolvedMedicationIdentities)
@@ -173,7 +166,7 @@ class _SafetyDashboard extends StatelessWidget {
             if (assessment.checkResults.isEmpty)
               const _InformationCard(
                 icon: Icons.info_outline,
-                message: 'No per-check result details are available for this local review.',
+                message: 'No check details are available.',
               )
             else
               for (final result in assessment.checkResults)
@@ -188,11 +181,7 @@ class _SafetyDashboard extends StatelessWidget {
             const SizedBox(height: 22),
             const _InformationCard(
               icon: Icons.health_and_safety_outlined,
-              message:
-                  'This dashboard is informational, not a diagnosis or '
-                  'medical clearance. Do not start, stop, or change medicines '
-                  'based on this assessment alone. Discuss concerns with a '
-                  'doctor or pharmacist.',
+              message: 'Informational only—not diagnosis or clearance. Do not change medicines based on this alone; ask your doctor or pharmacist.',
             ),
           ],
         ),
@@ -309,12 +298,8 @@ class _NoFindingsSummary extends StatelessWidget {
     return _InformationCard(
       icon: Icons.info_outline,
       message: performed
-          ? 'No findings were identified by checks reported as performed or '
-                'partial. '
-                'This does not establish that all medicines are safe; some '
-                'checks may be partial, unavailable, or incomplete.'
-          : 'No findings were returned, and no checks were reported as '
-                'performed. This is not evidence that medicines are safe.',
+          ? 'No findings returned. Some checks may be partial or unavailable; this does not confirm safety.'
+          : 'No findings returned, and no checks were reported as performed. Safety is unknown.',
     );
   }
 }
@@ -330,12 +315,10 @@ class _NoFindingCard extends StatelessWidget {
     final result = _checkResult(assessment, check);
     final checkWasPerformed = assessment.checksPerformed.contains(check);
     final message = result != null
-        ? '${result.message} This result is not medical clearance.'
+        ? '${result.message} Not medical clearance.'
         : checkWasPerformed
-        ? 'No finding of this type was returned by the reported check. This '
-              'does not establish that all medicines are safe.'
-        : 'No finding was returned, but this check was not reported as '
-              'performed. No conclusion about safety can be drawn.';
+        ? 'No finding returned by this check. Safety is not confirmed.'
+        : 'No finding returned; this check was not reported as performed.';
     return _InformationCard(icon: Icons.info_outline, message: message);
   }
 }
@@ -531,22 +514,13 @@ class _InteractionAvailabilityCard extends StatelessWidget {
             _ => 'Interaction check status: $status',
           };
     final explanation = unavailable
-        ? 'The app cannot currently verify medication-to-medication '
-              'interactions. An empty interaction list is not a no-interactions '
-              'result and does not mean this combination is safe.'
+        ? 'Interactions could not be verified. An empty list does not mean there are no interactions.'
         : switch (status) {
             'records_found' =>
-              'The available terminology returned the records shown below. This is not a '
-                  'complete clinical assessment.',
-            'no_verified_record' =>
-              'No verified record was returned by the available provider. '
-                  'This does not rule out interactions or establish safety.',
-            'unresolved' =>
-              'One or more medicine identities could not be resolved for this '
-                  'check. No safety conclusion can be drawn.',
-            _ =>
-              'This status is not a declaration that '
-                  'the medicines are safe.',
+              'Provider records are not a complete clinical assessment.',
+            'no_verified_record' => 'No verified record found. This does not rule out interactions or confirm safety.',
+            'unresolved' => 'Medicine identity unresolved; no safety conclusion can be drawn.',
+            _ => 'This status does not confirm safety.',
           };
     return Card(
       color: background,

@@ -109,14 +109,12 @@ class _ScheduleFormScreenState extends ConsumerState<ScheduleFormScreen> {
                         style: Theme.of(context).textTheme.titleLarge,
                       ),
                       const SizedBox(height: 8),
-                      Text(
-                        'Schedule times follow the profile timezone: $timezoneName.',
-                      ),
+                      Text('Times use your profile time zone: $timezoneName.'),
                       if (medicine.status == 'paused')
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
                           child: Text(
-                            'This medicine is paused. Dose events are generated only while the medicine is active.',
+                            'Paused medicine. Dose events are generated only while active.',
                             style: TextStyle(
                               color: Theme.of(context).colorScheme.error,
                             ),

@@ -46,7 +46,7 @@ class _DoseHistoryScreenState extends ConsumerState<DoseHistoryScreen> {
                   loading: () => const LinearProgressIndicator(),
                   error: (error, _) => Text(error.toString()),
                   data: (zone) => Text(
-                    'Dates and scheduled times use $zone.',
+                    'Times shown in $zone.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),

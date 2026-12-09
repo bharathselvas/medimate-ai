@@ -24,7 +24,7 @@ void main() {
       expect(find.text('2 active medicines assessed'), findsOneWidget);
       expect(find.text('Findings'), findsOneWidget);
       expect(find.text('Unresolved records'), findsOneWidget);
-      expect(find.text('Checks performed or partial'), findsOneWidget);
+      expect(find.text('Checks reported'), findsOneWidget);
       expect(find.text('Checks unavailable'), findsOneWidget);
     },
   );
@@ -52,9 +52,10 @@ void main() {
     (tester) async {
       await _mount(tester, _assessment());
       await _scrollTo(tester, find.text('Interaction checking unavailable'));
-      expect(find.textContaining('cannot currently verify'), findsOneWidget);
       expect(
-        find.textContaining('does not mean this combination is safe'),
+        find.textContaining(
+          'An empty list does not mean there are no interactions.',
+        ),
         findsOneWidget,
       );
       expect(find.text('No verified interaction dataset'), findsOneWidget);
@@ -90,18 +91,15 @@ void main() {
     );
     await _scrollTo(
       tester,
-      find.textContaining('No findings were identified by checks reported'),
+      find.textContaining('No findings returned. Some checks may be partial'),
     );
 
     expect(
-      find.textContaining('No findings were identified by checks reported'),
+      find.textContaining('No findings returned. Some checks may be partial'),
       findsOneWidget,
     );
     expect(find.text('All Safe'), findsNothing);
-    expect(
-      find.textContaining('not establish that all medicines are safe'),
-      findsWidgets,
-    );
+    expect(find.textContaining('Not medical clearance'), findsWidgets);
   });
 
   testWidgets('loading and retry states replace stale assessment data', (

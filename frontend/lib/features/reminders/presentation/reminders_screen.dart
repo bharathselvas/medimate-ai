@@ -63,7 +63,7 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
                 loading: () => const LinearProgressIndicator(),
                 error: (error, _) => Text(error.toString()),
                 data: (zone) => Text(
-                  'Dose times use the profile timezone: $zone.',
+                  'Dose times use $zone.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
@@ -86,7 +86,7 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
                           )
                         : const Icon(Icons.refresh),
                     label: Text(
-                      _generating ? 'Generating…' : 'Generate today’s doses',
+                      _generating ? 'Creating…' : 'Create today’s doses',
                     ),
                   ),
                   OutlinedButton.icon(
@@ -101,7 +101,7 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
                 const EmptyState(
                   icon: Icons.event_available_outlined,
                   title: 'No dose records today',
-                  message: 'Generate dose events from active local schedules to see them here.',
+                  message: 'Create dose records from your active schedules.',
                 )
               else ...[
                 Text(
@@ -110,7 +110,7 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Select a dose to record or correct its status.',
+                  'Select a dose to record its status.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 10),
@@ -155,7 +155,7 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
           .onLocalDataChanged();
       _showMessage(
         count == 0
-            ? 'No new dose events were created. Existing events are unchanged.'
+            ? 'No new dose events. Existing events are unchanged.'
             : '$count dose ${count == 1 ? 'event was' : 'events were'} created.',
       );
     } on DoseEventRepositoryException catch (error) {
@@ -220,9 +220,9 @@ class _DoseCounts extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               adherence == null
-                  ? 'Adherence: not available until a dose is recorded as taken, skipped, or missed.'
+                  ? 'Record a dose to see adherence.'
                   : 'Adherence: ${adherence.toStringAsFixed(0)}% '
-                        '($taken of $resolved recorded doses; pending doses are excluded).',
+                        '($taken/$resolved recorded; scheduled doses excluded).',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],

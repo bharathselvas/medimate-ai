@@ -31,6 +31,16 @@ const _reviewFields = <String, String>{
   'source_text': 'Medicine text from image',
 };
 
+const _primaryReviewFieldKeys = {
+  'medicine_name',
+  'brand_name',
+  'generic_name',
+  'strength',
+  'dosage',
+  'dosage_unit',
+  'dosage_form',
+};
+
 const _uncertaintyLabels = <String, String>{..._reviewFields};
 
 class PrescriptionReviewScreen extends ConsumerStatefulWidget {
@@ -91,8 +101,7 @@ class _PrescriptionReviewScreenState
       builder: (context) => AlertDialog(
         title: const Text('Delete saved prescription?'),
         content: const Text(
-          'This permanently removes the local prescription image and review '
-          'data. Confirmed medication records cannot be deleted here.',
+          'This removes the saved image and review data. Confirmed medicine records stay saved.',
         ),
         actions: [
           TextButton(
@@ -184,9 +193,7 @@ class _PrescriptionReviewScreenState
       builder: (context) => AlertDialog(
         title: const Text('Confirm reviewed medicines?'),
         content: const Text(
-          'This creates medication records from the verified items. '
-          'Confirmation does not independently validate the doctor’s '
-          'prescription or replace advice from a healthcare professional.',
+          'This creates medicine records from verified items. It does not validate the prescription; ask a clinician if unsure.',
         ),
         actions: [
           TextButton(
@@ -305,13 +312,8 @@ class _PrescriptionReviewScreenState
                     const SizedBox(height: 8),
                     Text(
                       record.extractionStatus == 'completed'
-                          ? 'Gemini extracted these fields. They are unverified '
-                                'and may be incomplete or incorrect. Check every '
-                                'value against the source before confirming.'
-                          : 'Gemini OCR reads the image directly. If OCR is '
-                                'unavailable, enter details manually. Every '
-                                'medicine must be manually reviewed before '
-                                'confirmation.',
+                          ? 'AI-extracted and unverified. Check every field against the image.'
+                          : 'Enter details manually if OCR is unavailable. Review every medicine before confirming.',
                     ),
                     const SizedBox(height: 12),
                     if (record.imageAvailable && record.imagePath != null)
@@ -350,8 +352,7 @@ class _PrescriptionReviewScreenState
                 child: Padding(
                   padding: EdgeInsets.all(16),
                   child: Text(
-                    'No medicines were extracted. Check the image or add '
-                    'medicine details manually.',
+                    'No medicines extracted. Check the image or add details manually.',
                   ),
                 ),
               ),
@@ -435,9 +436,7 @@ class _PrescriptionReviewScreenState
                 child: const Padding(
                   padding: EdgeInsets.all(16),
                   child: Text(
-                    'This prescription is confirmed. Its verified medicines '
-                    'are read-only here; medication details can be managed '
-                    'from My Medicines.',
+                    'Confirmed. Manage these medicines from My Medicines.',
                   ),
                 ),
               ),
@@ -445,10 +444,7 @@ class _PrescriptionReviewScreenState
               const Card(
                 child: Padding(
                   padding: EdgeInsets.all(16),
-                  child: Text(
-                    'This prescription was rejected. No medicine can be '
-                    'created from it.',
-                  ),
+                  child: Text('Rejected. No medicines were created.'),
                 ),
               ),
           ],
@@ -504,8 +500,7 @@ class _PrescriptionReviewScreenState
                 const Padding(
                   padding: EdgeInsets.only(top: 4),
                   child: Text(
-                    'Verify or reject every item, and verify at least one, '
-                    'to continue.',
+                    'Verify or reject each item, then verify at least one.',
                     textAlign: TextAlign.center,
                   ),
                 ),
@@ -757,6 +752,52 @@ class _PrescriptionItemReviewCardState
     return null;
   }
 
+  Widget _editableField(
+    MapEntry<String, String> entry,
+    PrescriptionItem item,
+  ) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: TextFormField(
+      key: Key('prescription-${item.id}-${entry.key}'),
+      controller: _controllers[entry.key],
+      readOnly: !widget.editable || _saving,
+      keyboardType: entry.key == 'duration_days'
+          ? TextInputType.number
+          : TextInputType.text,
+      maxLines: entry.key == 'instructions' || entry.key == 'active_ingredients'
+          ? 3
+          : 1,
+      maxLength: entry.key == 'active_ingredients' ? 3000 : null,
+      decoration: InputDecoration(
+        labelText: entry.value,
+        hintText: _controllers[entry.key]!.text.isEmpty
+            ? 'Not provided — leave blank if unknown'
+            : null,
+        helperText: item.ambiguousFields.contains(entry.key)
+            ? 'Uncertain — check the image'
+            : _controllers[entry.key]!.text.isEmpty
+            ? 'Unknown — leave blank'
+            : item.userCorrected
+            ? 'Manual entry — verify'
+            : 'AI-extracted — verify',
+        border: const OutlineInputBorder(),
+      ),
+      validator: entry.key == 'duration_days'
+          ? (value) {
+              final text = value?.trim() ?? '';
+              if (text.isEmpty) return null;
+              final duration = int.tryParse(text);
+              if (duration == null || duration < 1 || duration > 3650) {
+                return 'Enter a whole number from 1 to 3650';
+              }
+              return null;
+            }
+          : entry.key == 'active_ingredients'
+          ? _validateIngredients
+          : null,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
@@ -785,7 +826,7 @@ class _PrescriptionItemReviewCardState
               if (item.extractionConfidence != null) ...[
                 const SizedBox(height: 8),
                 Text(
-                  'Extraction confidence: '
+                  'AI confidence: '
                   '${(item.extractionConfidence! * 100).round()}%',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
@@ -805,166 +846,143 @@ class _PrescriptionItemReviewCardState
               if (widget.editable) ...[
                 const SizedBox(height: 12),
                 for (final entry in _reviewFields.entries.where(
-                  (entry) => entry.key != 'route',
+                  (entry) =>
+                      _primaryReviewFieldKeys.contains(entry.key) &&
+                      entry.key != 'route',
                 ))
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: TextFormField(
-                      key: Key('prescription-${item.id}-${entry.key}'),
-                      controller: _controllers[entry.key],
-                      readOnly: !widget.editable || _saving,
-                      keyboardType: entry.key == 'duration_days'
-                          ? TextInputType.number
-                          : TextInputType.text,
-                      maxLines:
-                          entry.key == 'instructions' ||
-                              entry.key == 'active_ingredients'
-                          ? 3
-                          : 1,
-                      maxLength: entry.key == 'active_ingredients'
-                          ? 3000
-                          : null,
-                      decoration: InputDecoration(
-                        labelText: entry.value,
-                        hintText: _controllers[entry.key]!.text.isEmpty
-                            ? 'Not provided — leave blank if unknown'
-                            : null,
-                        helperText: item.ambiguousFields.contains(entry.key)
-                            ? 'Uncertain extraction — verify against the source'
-                            : _controllers[entry.key]!.text.isEmpty
-                            ? 'Not present or readable — leave unknown'
-                            : item.userCorrected
-                            ? 'Manually edited; not clinically verified'
-                            : 'AI-extracted — not yet user-verified',
-                        border: const OutlineInputBorder(),
-                      ),
-                      validator: entry.key == 'duration_days'
-                          ? (value) {
-                              final text = value?.trim() ?? '';
-                              if (text.isEmpty) return null;
-                              final duration = int.tryParse(text);
-                              if (duration == null ||
-                                  duration < 1 ||
-                                  duration > 3650) {
-                                return 'Enter a whole number from 1 to 3650';
-                              }
-                              return null;
-                            }
-                          : entry.key == 'active_ingredients'
-                          ? _validateIngredients
-                          : null,
-                    ),
+                  _editableField(entry, item),
+                ExpansionTile(
+                  key: Key('prescription-${item.id}-more-details'),
+                  initiallyExpanded: item.ambiguousFields.isNotEmpty,
+                  title: const Text('More extracted details'),
+                  subtitle: const Text(
+                    'Route, frequency, duration and instructions',
                   ),
-                DropdownButtonFormField<String>(
-                  key: Key('prescription-${item.id}-route'),
-                  initialValue: _controllers['route']!.text,
-                  decoration:
-                      const InputDecoration(
-                        labelText: 'Route',
+                  childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  children: [
+                    for (final entry in _reviewFields.entries.where(
+                      (entry) => !_primaryReviewFieldKeys.contains(entry.key),
+                    ))
+                      _editableField(entry, item),
+                    DropdownButtonFormField<String>(
+                      key: Key('prescription-${item.id}-route'),
+                      initialValue: _controllers['route']!.text,
+                      decoration:
+                          const InputDecoration(
+                            labelText: 'Route',
+                            border: OutlineInputBorder(),
+                          ).copyWith(
+                            helperText: item.ambiguousFields.contains('route')
+                                ? 'Uncertain — check the image'
+                                : _controllers['route']!.text.isEmpty
+                                ? 'Unknown — do not guess'
+                                : 'AI-extracted — verify',
+                          ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: '',
+                          child: Text('Not provided'),
+                        ),
+                        DropdownMenuItem(value: 'oral', child: Text('Oral')),
+                        DropdownMenuItem(
+                          value: 'topical',
+                          child: Text('Topical'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'inhalation',
+                          child: Text('Inhalation'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'injection',
+                          child: Text('Injection'),
+                        ),
+                        DropdownMenuItem(value: 'other', child: Text('Other')),
+                      ],
+                      onChanged: !widget.editable || _saving
+                          ? null
+                          : (value) =>
+                                _controllers['route']!.text = value ?? '',
+                    ),
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      key: Key('prescription-${item.id}-schedule-time'),
+                      controller: _controllers['schedule_time'],
+                      enabled: !_saving,
+                      keyboardType: TextInputType.datetime,
+                      decoration: const InputDecoration(
+                        labelText: 'Reminder time (optional)',
+                        helperText:
+                            'Only set if specified on the prescription.',
                         border: OutlineInputBorder(),
-                      ).copyWith(
-                        helperText: item.ambiguousFields.contains('route')
-                            ? 'Uncertain extraction — verify against the source'
-                            : _controllers['route']!.text.isEmpty
-                            ? 'Not extracted; do not guess'
-                            : 'AI-extracted — not yet user-verified',
                       ),
-                  items: const [
-                    DropdownMenuItem(value: '', child: Text('Not provided')),
-                    DropdownMenuItem(value: 'oral', child: Text('Oral')),
-                    DropdownMenuItem(value: 'topical', child: Text('Topical')),
-                    DropdownMenuItem(
-                      value: 'inhalation',
-                      child: Text('Inhalation'),
+                      validator: (value) {
+                        final text = value?.trim() ?? '';
+                        if (text.isEmpty) return null;
+                        if (!RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d$')
+                            .hasMatch(text)) {
+                          return 'Use 24-hour HH:MM format';
+                        }
+                        return null;
+                      },
                     ),
-                    DropdownMenuItem(
-                      value: 'injection',
-                      child: Text('Injection'),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Schedule weekdays (optional)',
+                      style: Theme.of(context).textTheme.titleSmall,
                     ),
-                    DropdownMenuItem(value: 'other', child: Text('Other')),
-                  ],
-                  onChanged: !widget.editable || _saving
-                      ? null
-                      : (value) => _controllers['route']!.text = value ?? '',
-                ),
-                const SizedBox(height: 14),
-                TextFormField(
-                  key: Key('prescription-${item.id}-schedule-time'),
-                  controller: _controllers['schedule_time'],
-                  enabled: !_saving,
-                  keyboardType: TextInputType.datetime,
-                  decoration: const InputDecoration(
-                    labelText: 'Optional reminder time (24-hour HH:MM)',
-                    helperText:
-                        'Only set a time if the prescription specifies it.',
-                    border: OutlineInputBorder(),
-                  ),
-                  validator: (value) {
-                    final text = value?.trim() ?? '';
-                    if (text.isEmpty) return null;
-                    if (!RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d$')
-                        .hasMatch(text)) {
-                      return 'Use 24-hour HH:MM format';
-                    }
-                    return null;
-                  },
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Optional schedule weekdays',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                Wrap(
-                  spacing: 4,
-                  children: [
-                    for (final day in const [
-                      'monday',
-                      'tuesday',
-                      'wednesday',
-                      'thursday',
-                      'friday',
-                      'saturday',
-                      'sunday',
-                    ])
-                      FilterChip(
-                        label: Text(day.substring(0, 3).toUpperCase()),
-                        selected: _scheduleDays.contains(day),
-                        onSelected: !widget.editable || _saving
-                            ? null
-                            : (selected) => setState(() {
-                                if (selected) {
-                                  _scheduleDays.add(day);
-                                } else {
-                                  _scheduleDays.remove(day);
-                                }
-                              }),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  'Mark uncertain fields',
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final entry in _uncertaintyLabels.entries)
-                      FilterChip(
-                        key: Key('uncertain-${item.id}-${entry.key}'),
-                        label: Text(entry.value),
-                        selected: _uncertainFields.contains(entry.key),
-                        onSelected: _saving
-                            ? null
-                            : (selected) => setState(() {
-                                if (selected) {
-                                  _uncertainFields.add(entry.key);
-                                } else {
-                                  _uncertainFields.remove(entry.key);
-                                }
-                              }),
-                      ),
+                    Wrap(
+                      spacing: 4,
+                      children: [
+                        for (final day in const [
+                          'monday',
+                          'tuesday',
+                          'wednesday',
+                          'thursday',
+                          'friday',
+                          'saturday',
+                          'sunday',
+                        ])
+                          FilterChip(
+                            label: Text(day.substring(0, 3).toUpperCase()),
+                            selected: _scheduleDays.contains(day),
+                            onSelected: !widget.editable || _saving
+                                ? null
+                                : (selected) => setState(() {
+                                    if (selected) {
+                                      _scheduleDays.add(day);
+                                    } else {
+                                      _scheduleDays.remove(day);
+                                    }
+                                  }),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      'Mark uncertain fields',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        for (final entry in _uncertaintyLabels.entries)
+                          FilterChip(
+                            key: Key('uncertain-${item.id}-${entry.key}'),
+                            label: Text(entry.value),
+                            selected: _uncertainFields.contains(entry.key),
+                            onSelected: _saving
+                                ? null
+                                : (selected) => setState(() {
+                                    if (selected) {
+                                      _uncertainFields.add(entry.key);
+                                    } else {
+                                      _uncertainFields.remove(entry.key);
+                                    }
+                                  }),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
                 const SizedBox(height: 12),

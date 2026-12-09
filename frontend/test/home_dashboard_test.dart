@@ -93,15 +93,13 @@ void main() {
       expect(find.textContaining('Estimated 3.5 days left'), findsOneWidget);
 
       await tester.scrollUntilVisible(
-        find.text(
-          'Interaction checking unavailable. Medication interactions could not be verified.',
-        ),
+        find.text('Interactions could not be verified.'),
         280,
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.textContaining('1 finding returned'), findsOneWidget);
       expect(
-        find.textContaining('Interaction checking unavailable.'),
+        find.textContaining('Interactions could not be verified.'),
         findsOneWidget,
       );
       _resetSize(tester);
@@ -197,43 +195,26 @@ void main() {
     _resetSize(tester);
   });
 
-  testWidgets('Home quick action opens the existing assistant screen', (
+  testWidgets('primary actions remain accessible from home and navigation', (
     tester,
   ) async {
     _setMobileSize(tester);
     await _mount(tester, overrides: _overrides());
 
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('home-action-assistant')),
-      320,
-      scrollable: find.byType(Scrollable).first,
-    );
-    for (final key in [
-      'home-action-add-medicine',
-      'home-action-medicines',
-      'home-action-assistant',
-      'home-action-reminders',
-      'home-action-scan-prescription',
-      'home-action-prescription-history',
-    ]) {
-      expect(find.byKey(Key(key)), findsOneWidget);
+    expect(find.byKey(const Key('home-view-reminders')), findsOneWidget);
+    expect(find.byKey(const Key('home-action-add-medicine')), findsOneWidget);
+    expect(find.byTooltip('Scan prescription'), findsOneWidget);
+    for (final label in ['My Medicines', 'AI Assistant', 'Safety', 'Profile']) {
+      expect(find.byKey(Key('nav-$label')), findsOneWidget);
     }
-    await tester.ensureVisible(find.byKey(const Key('home-action-assistant')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('home-action-assistant')));
+
+    await tester.tap(find.byKey(const Key('nav-AI Assistant')));
     await tester.pumpAndSettle();
     expect(find.text('Ask a health question'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('nav-Home')));
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('home-action-reminders')),
-      320,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.ensureVisible(find.byKey(const Key('home-action-reminders')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('home-action-reminders')));
+    await tester.tap(find.byKey(const Key('home-view-reminders')));
     await tester.pumpAndSettle();
     expect(find.text('Today’s schedule'), findsOneWidget);
     _resetSize(tester);

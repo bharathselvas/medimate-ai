@@ -169,16 +169,13 @@ class _PrescriptionScanScreenState
                       ),
                       const SizedBox(height: 8),
                       const Text(
-                        'Place the full prescription on a flat surface, use '
-                        'bright even light, avoid shadows and blur, and make '
-                        'sure all text is in focus. Images are stored on this '
-                        'device and sent directly to Gemini for transcription. '
-                        'Internet access is required. Maximum 25 MB.',
+                        'Use a clear, well-lit photo of the full prescription. '
+                        'The image is saved on this device and sent to Gemini '
+                        'for OCR. Internet required; max 25 MB.',
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Supported formats: JPEG, PNG, WEBP. Large images are safely '
-                        'prepared for OCR; the original stays on this device.',
+                        'JPEG, PNG, or WEBP. The original image is preserved.',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
@@ -193,7 +190,7 @@ class _PrescriptionScanScreenState
                       ? null
                       : () => _selectImage(PrescriptionImageSource.camera),
                   icon: const Icon(Icons.photo_camera_outlined),
-                  label: const Text('Take a photo'),
+                  label: const Text('Take photo'),
                 ),
                 const SizedBox(height: 10),
                 OutlinedButton.icon(
@@ -202,7 +199,7 @@ class _PrescriptionScanScreenState
                       ? null
                       : () => _selectImage(PrescriptionImageSource.gallery),
                   icon: const Icon(Icons.photo_library_outlined),
-                  label: const Text('Choose from gallery'),
+                  label: const Text('Choose image'),
                 ),
               ] else ...[
                 ClipRRect(
@@ -226,7 +223,7 @@ class _PrescriptionScanScreenState
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _clearSelection,
                   icon: const Icon(Icons.close),
-                  label: const Text('Cancel and choose another image'),
+                  label: const Text('Choose another image'),
                 ),
                 const SizedBox(height: 10),
                 FilledButton.icon(
@@ -251,9 +248,7 @@ class _PrescriptionScanScreenState
                 const SizedBox(height: 18),
                 const LinearProgressIndicator(),
                 const SizedBox(height: 8),
-                const Text(
-                  'Saving the image locally and requesting structured OCR…',
-                ),
+                const Text('Saving image and reading prescription…'),
               ],
               if (_error != null) ...[
                 const SizedBox(height: 16),
@@ -267,9 +262,7 @@ class _PrescriptionScanScreenState
               ],
               const SizedBox(height: 16),
               const Text(
-                'Gemini results are suggestions only. Review every field '
-                'against the original image; nothing is confirmed '
-                'automatically.',
+                'AI-extracted and unverified. Review every field before confirming.',
               ),
             ],
           ),

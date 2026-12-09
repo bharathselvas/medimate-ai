@@ -80,7 +80,7 @@ class _PrescriptionHistoryScreenState
                     ? const EmptyState(
                         icon: Icons.receipt_long_outlined,
                         title: 'No prescriptions yet',
-                        message: 'Saved prescriptions will appear here for local review.',
+                        message: 'Scanned prescriptions appear here.',
                       )
                     : ListView.separated(
                         padding: const EdgeInsets.all(16),

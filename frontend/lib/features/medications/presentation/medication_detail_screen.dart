@@ -118,7 +118,7 @@ class _MedicationDetailsContentState
                         ),
                       const SizedBox(height: 12),
                       Text(
-                        'Changing this record does not replace advice from the prescribing clinician.',
+                        'Record changes do not change your clinician’s instructions.',
                         style: Theme.of(context).textTheme.bodySmall
                             ?.copyWith(color: colors.onSurfaceVariant),
                       ),
@@ -177,7 +177,7 @@ class _MedicationDetailsContentState
                   context,
                   title: 'Identity resolution',
                   child: const _HonestEmptyText(
-                    'Identity resolution is stored on this device when reviewed.',
+                    'Identity review results are saved on this device.',
                   ),
                 ),
               _section(
@@ -623,7 +623,7 @@ class _MedicationDetailsContentState
       builder: (dialogContext) => AlertDialog(
         title: Text('Change status to ${_statusLabel(nextStatus)}?'),
         content: const Text(
-          'This updates the medication record only. It does not replace advice from the prescribing clinician. No medication history will be deleted.',
+          'Only the medicine status changes. History stays unchanged; follow your clinician’s instructions.',
         ),
         actions: [
           TextButton(

@@ -230,10 +230,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(events.generateCalls, 1);
     expect(find.text('Dose test medicine'), findsOneWidget);
-    expect(
-      find.text('Select a dose to record or correct its status.'),
-      findsOneWidget,
-    );
+    expect(find.text('Select a dose to record its status.'), findsOneWidget);
     expect(adapter.requests, isEmpty);
     _resetMobileSize(tester);
   });

@@ -55,8 +55,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           padding: const EdgeInsets.fromLTRB(18, 12, 18, 32),
           children: [
             Text(
-              'Keep your health details up to date. Information is stored '
-              'on this device.',
+              'Health details are stored on this device.',
               style: Theme.of(context).textTheme.bodyMedium,
             ),
             const SizedBox(height: 18),
@@ -84,10 +83,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             const SizedBox(height: 6),
             const _NoticeCard(
               icon: Icons.info_outline,
-              text:
-                  'Allergy descriptions are user-entered and are not '
-                  'clinically verified. Ingredient identity matching and '
-                  'safety screening may be incomplete.',
+              text: 'User-entered, not clinically verified. Allergy screening may be incomplete.',
             ),
             const SizedBox(height: 6),
             if (data.allergies.isEmpty)
@@ -126,9 +122,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             const SizedBox(height: 6),
             const _NoticeCard(
               icon: Icons.health_and_safety_outlined,
-              text:
-                  'These are records you provide. MediMate does not diagnose '
-                  'or infer conditions from your medicines or conversations.',
+              text: 'User-entered; MediMate does not diagnose or infer conditions.',
             ),
             const SizedBox(height: 6),
             if (data.conditions.isEmpty)
@@ -346,7 +340,7 @@ class _PersonalInformationCard extends StatelessWidget {
             children: [
               const Text('No personal profile yet'),
               const SizedBox(height: 4),
-              const Text('Create one to add your date of birth and time zone.'),
+              const Text('Add profile details if you want to.'),
             ],
           ),
         ),

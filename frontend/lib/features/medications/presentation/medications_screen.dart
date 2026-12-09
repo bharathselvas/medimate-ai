@@ -143,7 +143,7 @@ class _MedicationsScreenState extends ConsumerState<MedicationsScreen> {
         title: hasFilters ? 'No matching medicines' : 'No medicines yet',
         message: hasFilters
             ? 'Try another search or status filter.'
-            : 'Add a medicine manually or scan a prescription for review.',
+            : 'Add a medicine or scan a prescription.',
         action: hasFilters
             ? null
             : OutlinedButton.icon(

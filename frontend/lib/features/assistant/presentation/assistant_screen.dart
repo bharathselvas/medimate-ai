@@ -20,10 +20,10 @@ class AssistantScreen extends ConsumerStatefulWidget {
 
 class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   static const _suggestions = [
-    'Explain the instructions for my medication.',
-    'What are common side effects of this medicine?',
-    'What does this medical term mean?',
-    'What should I ask my pharmacist about this medicine?',
+    'Explain my medicine directions',
+    'Common side effects?',
+    'What does this health term mean?',
+    'Questions for my pharmacist?',
   ];
 
   final _messageController = TextEditingController();
@@ -576,10 +576,9 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           const Padding(
             padding: EdgeInsets.fromLTRB(18, 8, 18, 4),
             child: Text(
-              'Non-emergency messages are sent to Google Gemini. Local '
-              'medication, profile, and allergy records are not sent. '
-              'Relevant excerpts may be retrieved from documents stored on '
-              'this device.',
+              'Non-emergency messages go to Gemini. Saved medicine, profile, '
+              'and allergy records stay on this device; relevant document '
+              'excerpts may be shared.',
               key: Key('chat-privacy-notice'),
               textAlign: TextAlign.center,
             ),
@@ -614,8 +613,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
               child: Text(
-                'Informational only; not a diagnosis or a substitute for a '
-                'doctor or pharmacist.',
+                'Information only—not a diagnosis or professional advice.',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.labelSmall
                     ?.copyWith(color: colors.onSurfaceVariant),
@@ -652,29 +650,25 @@ class _EmptyConversation extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Text(
-          'Ask an informational question about medication instructions or '
-          'health terms. The Assistant cannot diagnose or prescribe.',
+          'Ask about medicine directions, side effects, or health terms. '
+          'Not for diagnosis or prescriptions.',
           textAlign: TextAlign.center,
           style: Theme.of(context).textTheme.bodyMedium
               ?.copyWith(color: colors.onSurfaceVariant, height: 1.4),
         ),
         const SizedBox(height: 22),
-        for (final suggestion in suggestions)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 9),
-            child: OutlinedButton(
-              key: Key('chat-suggestion-${suggestions.indexOf(suggestion)}'),
-              onPressed: () => onSuggestionSelected(suggestion),
-              style: OutlinedButton.styleFrom(
-                alignment: Alignment.centerLeft,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 13,
-                ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final suggestion in suggestions)
+              ActionChip(
+                key: Key('chat-suggestion-${suggestions.indexOf(suggestion)}'),
+                onPressed: () => onSuggestionSelected(suggestion),
+                label: Text(suggestion),
               ),
-              child: Text(suggestion),
-            ),
-          ),
+          ],
+        ),
       ],
     );
   }

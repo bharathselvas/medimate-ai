@@ -28,7 +28,7 @@ void main() {
       ProviderScope(overrides: _overrides(), child: const MediMateApp()),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Your care, in one place.'), findsOneWidget);
+    expect(find.textContaining('Good '), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('nav-My Medicines')));
     await tester.pumpAndSettle();
@@ -58,7 +58,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('nav-Home')));
     await tester.pumpAndSettle();
-    expect(find.text('Your care, in one place.'), findsOneWidget);
+    expect(find.textContaining('Good '), findsOneWidget);
     _resetSize(tester);
   });
 
@@ -81,14 +81,14 @@ void main() {
     completer.complete(const <DoseEvent>[]);
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('Your medication list is empty.'),
+      find.text('No medicines added yet.'),
       300,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Your medication list is empty.'), findsOneWidget);
+    expect(find.text('No medicines added yet.'), findsOneWidget);
     await tester.drag(find.byType(ListView).first, const Offset(0, 700));
     await tester.pumpAndSettle();
-    expect(find.textContaining('No dose records for today.'), findsOneWidget);
+    expect(find.text('No doses scheduled for today.'), findsOneWidget);
     _resetSize(tester);
   });
 

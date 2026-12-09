@@ -77,6 +77,7 @@ class _MedicationFormState extends ConsumerState<_MedicationForm> {
   String? _identityError;
   bool _checkingIdentity = false;
   bool _includeVerifiedIngredients = false;
+  bool _showOptionalDetails = false;
   bool _saving = false;
 
   bool get _isEditing => widget.initialMedication != null;
@@ -85,6 +86,7 @@ class _MedicationFormState extends ConsumerState<_MedicationForm> {
   void initState() {
     super.initState();
     final medication = widget.initialMedication;
+    _showOptionalDetails = medication != null;
     _nameController = TextEditingController(text: medication?.name ?? '');
     _genericController = TextEditingController(
       text: medication?.genericName ?? '',
@@ -162,9 +164,7 @@ class _MedicationFormState extends ConsumerState<_MedicationForm> {
                     padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
                     children: [
                       Text(
-                        _isEditing
-                            ? 'Update the recorded details. This does not change your clinician’s instructions.'
-                            : 'Enter the details exactly as provided. Leave unknown fields blank.',
+                        _isEditing ? 'Update the saved details.' : 'Enter what you know. Leave unknown details blank.',
                         style: Theme.of(context).textTheme.bodyMedium,
                       ),
                       const SizedBox(height: 20),
@@ -183,231 +183,253 @@ class _MedicationFormState extends ConsumerState<_MedicationForm> {
                             : null,
                       ),
                       const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _dosageFormController,
-                        maxLength: 100,
-                        decoration: const InputDecoration(
-                          labelText: 'Dosage form (optional)',
-                          hintText: 'tablet, capsule, liquid, etc.',
-                          border: OutlineInputBorder(),
+                      ListTile(
+                        key: const Key('medicine-more-details'),
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('More details'),
+                        subtitle: const Text(
+                          'Dose, schedule, instructions, identity',
+                        ),
+                        trailing: Icon(
+                          _showOptionalDetails
+                              ? Icons.expand_less
+                              : Icons.expand_more,
+                        ),
+                        onTap: () => setState(
+                          () => _showOptionalDetails = !_showOptionalDetails,
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _genericController,
-                        textCapitalization: TextCapitalization.words,
-                        maxLength: 200,
-                        decoration: const InputDecoration(
-                          labelText: 'Generic name (optional)',
-                          border: OutlineInputBorder(),
+                      if (_showOptionalDetails) ...[
+                        TextFormField(
+                          controller: _dosageFormController,
+                          maxLength: 100,
+                          decoration: const InputDecoration(
+                            labelText: 'Dosage form (optional)',
+                            hintText: 'tablet, capsule, liquid, etc.',
+                            border: OutlineInputBorder(),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _strengthController,
-                        maxLength: 100,
-                        decoration: const InputDecoration(
-                          labelText: 'Strength (optional)',
-                          hintText: 'As shown on the package',
-                          border: OutlineInputBorder(),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _genericController,
+                          textCapitalization: TextCapitalization.words,
+                          maxLength: 200,
+                          decoration: const InputDecoration(
+                            labelText: 'Generic name (optional)',
+                            border: OutlineInputBorder(),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: TextFormField(
-                              key: const Key('medicine-dosage'),
-                              controller: _dosageController,
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                    decimal: true,
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _strengthController,
+                          maxLength: 100,
+                          decoration: const InputDecoration(
+                            labelText: 'Strength (optional)',
+                            hintText: 'As shown on the package',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: TextFormField(
+                                key: const Key('medicine-dosage'),
+                                controller: _dosageController,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                decoration: const InputDecoration(
+                                  labelText: 'Dose amount (optional)',
+                                  border: OutlineInputBorder(),
+                                ),
+                                validator: _validateDosage,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: TextFormField(
+                                controller: _dosageUnitController,
+                                maxLength: 50,
+                                decoration: const InputDecoration(
+                                  labelText: 'Dose unit (optional)',
+                                  hintText: 'tablet, ml, etc.',
+                                  border: OutlineInputBorder(),
+                                  counterText: '',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _frequencyController,
+                          maxLength: 200,
+                          decoration: const InputDecoration(
+                            labelText: 'Frequency (optional)',
+                            hintText: 'Use only the prescribed instructions',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<String?>(
+                          initialValue: _route,
+                          decoration: const InputDecoration(
+                            labelText: 'Route (optional)',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: const [
+                            DropdownMenuItem<String?>(
+                              value: null,
+                              child: Text('Not specified'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'oral',
+                              child: Text('Oral'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'topical',
+                              child: Text('Topical'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'inhalation',
+                              child: Text('Inhalation'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'injection',
+                              child: Text('Injection'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'other',
+                              child: Text('Other'),
+                            ),
+                          ],
+                          onChanged: (value) {
+                            setState(() {
+                              _route = value;
+                              _identityResult = null;
+                              _identityError = null;
+                              _includeVerifiedIngredients = false;
+                            });
+                          },
+                        ),
+                        const SizedBox(height: 16),
+                        _DateField(
+                          label: 'Start date (optional)',
+                          date: _startDate,
+                          onSelected: (date) =>
+                              setState(() => _startDate = date),
+                        ),
+                        const SizedBox(height: 10),
+                        _DateField(
+                          label: 'End date (optional)',
+                          date: _endDate,
+                          onSelected: (date) => setState(() => _endDate = date),
+                        ),
+                        if (_startDate != null &&
+                            _endDate != null &&
+                            _endDate!.isBefore(_startDate!))
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(
+                              'End date cannot be earlier than start date',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _instructionsController,
+                          minLines: 2,
+                          maxLines: 5,
+                          maxLength: 5000,
+                          decoration: const InputDecoration(
+                            labelText: 'Instructions (optional)',
+                            alignLabelWithHint: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        SectionHeading('Medication identity'),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Optional RxNorm lookup sends entered details to the U.S. National Library of Medicine. It is not a safety check.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 10),
+                        OutlinedButton.icon(
+                          onPressed: _checkingIdentity ? null : _lookupIdentity,
+                          icon: _checkingIdentity
+                              ? const SizedBox.square(
+                                  dimension: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
                                   ),
-                              decoration: const InputDecoration(
-                                labelText: 'Dose amount (optional)',
-                                border: OutlineInputBorder(),
-                              ),
-                              validator: _validateDosage,
-                            ),
+                                )
+                              : const Icon(Icons.manage_search_outlined),
+                          label: Text(
+                            _checkingIdentity
+                                ? 'Checking identity'
+                                : 'Check RxNorm identity',
                           ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextFormField(
-                              controller: _dosageUnitController,
-                              maxLength: 50,
-                              decoration: const InputDecoration(
-                                labelText: 'Dose unit (optional)',
-                                hintText: 'tablet, ml, etc.',
-                                border: OutlineInputBorder(),
-                                counterText: '',
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _frequencyController,
-                        maxLength: 200,
-                        decoration: const InputDecoration(
-                          labelText: 'Frequency (optional)',
-                          hintText: 'Use only the prescribed instructions',
-                          border: OutlineInputBorder(),
                         ),
-                      ),
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<String?>(
-                        initialValue: _route,
-                        decoration: const InputDecoration(
-                          labelText: 'Route (optional)',
-                          border: OutlineInputBorder(),
-                        ),
-                        items: const [
-                          DropdownMenuItem<String?>(
-                            value: null,
-                            child: Text('Not specified'),
-                          ),
-                          DropdownMenuItem(value: 'oral', child: Text('Oral')),
-                          DropdownMenuItem(
-                            value: 'topical',
-                            child: Text('Topical'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'inhalation',
-                            child: Text('Inhalation'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'injection',
-                            child: Text('Injection'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'other',
-                            child: Text('Other'),
-                          ),
-                        ],
-                        onChanged: (value) {
-                          setState(() {
-                            _route = value;
-                            _identityResult = null;
-                            _identityError = null;
-                            _includeVerifiedIngredients = false;
-                          });
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      _DateField(
-                        label: 'Start date (optional)',
-                        date: _startDate,
-                        onSelected: (date) => setState(() => _startDate = date),
-                      ),
-                      const SizedBox(height: 10),
-                      _DateField(
-                        label: 'End date (optional)',
-                        date: _endDate,
-                        onSelected: (date) => setState(() => _endDate = date),
-                      ),
-                      if (_startDate != null &&
-                          _endDate != null &&
-                          _endDate!.isBefore(_startDate!))
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text(
-                            'End date cannot be earlier than start date',
+                        if (_identityError != null) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            _identityError!,
                             style: TextStyle(
                               color: Theme.of(context).colorScheme.error,
                             ),
                           ),
-                        ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _instructionsController,
-                        minLines: 2,
-                        maxLines: 5,
-                        maxLength: 5000,
-                        decoration: const InputDecoration(
-                          labelText: 'Instructions (optional)',
-                          alignLabelWithHint: true,
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      SectionHeading('Medication identity'),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Optional online lookup sends the name and entered product details to U.S. National Library of Medicine RxNorm. Results do not replace your medicine name and are not an interaction or safety check.',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        onPressed: _checkingIdentity ? null : _lookupIdentity,
-                        icon: _checkingIdentity
-                            ? const SizedBox.square(
-                                dimension: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.manage_search_outlined),
-                        label: Text(
-                          _checkingIdentity
-                              ? 'Checking identity'
-                              : 'Check RxNorm identity',
-                        ),
-                      ),
-                      if (_identityError != null) ...[
-                        const SizedBox(height: 8),
-                        Text(
-                          _identityError!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
+                        ],
+                        if (_identityResult case final result?) ...[
+                          const SizedBox(height: 10),
+                          _IdentityLookupResult(result: result),
+                          if (result.status == 'resolved' &&
+                              result
+                                      .identity
+                                      ?.verifiedIngredientRecords
+                                      .isNotEmpty ==
+                                  true)
+                            CheckboxListTile(
+                              key: const Key('include-verified-ingredients'),
+                              value: _includeVerifiedIngredients,
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text(
+                                'Include RxNorm-confirmed ingredients',
+                              ),
+                              subtitle: const Text(
+                                'Only provider-resolved ingredient names are added; no strength or dose is inferred.',
+                              ),
+                              onChanged: (value) => setState(
+                                () => _includeVerifiedIngredients =
+                                    value ?? false,
+                              ),
+                            ),
+                        ],
+                        if (_isEditing &&
+                            (widget
+                                    .initialMedication
+                                    ?.activeIngredients
+                                    ?.isNotEmpty ??
+                                false)) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            'Previously recorded ingredients',
+                            style: Theme.of(context).textTheme.titleSmall,
                           ),
-                        ),
-                      ],
-                      if (_identityResult case final result?) ...[
-                        const SizedBox(height: 10),
-                        _IdentityLookupResult(result: result),
-                        if (result.status == 'resolved' &&
-                            result
-                                    .identity
-                                    ?.verifiedIngredientRecords
-                                    .isNotEmpty ==
-                                true)
-                          CheckboxListTile(
-                            key: const Key('include-verified-ingredients'),
-                            value: _includeVerifiedIngredients,
-                            contentPadding: EdgeInsets.zero,
-                            title: const Text(
-                              'Include RxNorm-confirmed ingredients',
-                            ),
-                            subtitle: const Text(
-                              'Only provider-resolved ingredient names are added; no strength or dose is inferred.',
-                            ),
-                            onChanged: (value) => setState(
-                              () =>
-                                  _includeVerifiedIngredients = value ?? false,
-                            ),
+                          const SizedBox(height: 4),
+                          Text(
+                            widget.initialMedication!.activeIngredients!
+                                .map((item) => item['name']?.toString())
+                                .whereType<String>()
+                                .where((name) => name.isNotEmpty)
+                                .join(', '),
                           ),
-                      ],
-                      if (_isEditing &&
-                          (widget
-                                  .initialMedication
-                                  ?.activeIngredients
-                                  ?.isNotEmpty ??
-                              false)) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          'Previously recorded ingredients',
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          widget.initialMedication!.activeIngredients!
-                              .map((item) => item['name']?.toString())
-                              .whereType<String>()
-                              .where((name) => name.isNotEmpty)
-                              .join(', '),
-                        ),
+                        ],
                       ],
                     ],
                   ),

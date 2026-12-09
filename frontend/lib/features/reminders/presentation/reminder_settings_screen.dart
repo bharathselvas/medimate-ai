@@ -23,7 +23,7 @@ class ReminderSettingsScreen extends ConsumerWidget {
             contentPadding: EdgeInsets.zero,
             title: const Text('Medication reminders'),
             subtitle: const Text(
-              'Schedule local alerts from medication schedules stored on this device.',
+              'Local alerts use your saved medication schedules.',
             ),
             value: state.enabled,
             onChanged: state.initialized
@@ -57,9 +57,7 @@ class ReminderSettingsScreen extends ConsumerWidget {
             key: const Key('show-medication-names'),
             contentPadding: EdgeInsets.zero,
             title: const Text('Show medicine names'),
-            subtitle: const Text(
-              'When off, notifications use private generic wording.',
-            ),
+            subtitle: const Text('When off, alerts use generic wording.'),
             value: state.showMedicationNames,
             onChanged: state.enabled ? controller.setShowMedicationNames : null,
           ),
@@ -109,9 +107,8 @@ class ReminderSettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
           const Text(
-            'Reminders are generated from local schedules. Android may delay '
-            'inexact alarms, and manufacturer battery controls can restrict '
-            'background delivery. No delivery time is guaranteed.',
+            'Android may delay inexact alarms. Battery settings can also '
+            'restrict delivery; times are not guaranteed.',
           ),
         ],
       ),
@@ -124,10 +121,8 @@ class ReminderSettingsScreen extends ConsumerWidget {
         builder: (context) => AlertDialog(
           title: const Text('Allow medication reminders?'),
           content: const Text(
-            'MediMate AI will schedule private local notifications for your '
-            'upcoming dose events. Notification permission is needed for '
-            'Android to display them. Tapping a reminder will not mark a dose '
-            'as taken.',
+            'Allow notifications to receive local dose alerts. Tapping an '
+            'alert does not mark a dose as taken.',
           ),
           actions: [
             TextButton(

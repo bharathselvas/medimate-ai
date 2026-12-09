@@ -17,16 +17,10 @@ void main() {
     await _mount(tester, repository);
 
     expect(find.text('Ask a health question'), findsOneWidget);
-    expect(
-      find.text('What are common side effects of this medicine?'),
-      findsOneWidget,
-    );
-    expect(find.textContaining('not sent'), findsOneWidget);
-    expect(
-      find.textContaining('Relevant excerpts may be retrieved'),
-      findsOneWidget,
-    );
-    expect(find.textContaining('cannot diagnose'), findsOneWidget);
+    expect(find.text('Common side effects?'), findsOneWidget);
+    expect(find.textContaining('stay on this device'), findsOneWidget);
+    expect(find.textContaining('relevant document excerpts'), findsOneWidget);
+    expect(find.textContaining('Not for diagnosis'), findsOneWidget);
   });
 
   testWidgets('shows Gemini Markdown response without source citations', (

@@ -91,7 +91,7 @@ class _KnowledgeBaseScreenState extends ConsumerState<KnowledgeBaseScreen> {
               children: [
                 const Text(
                   'Only import documents you are allowed to use. '
-                  'Details are stored locally and are not independently verified.',
+                  'Source details are not verified.',
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -234,10 +234,9 @@ class _KnowledgeBaseScreenState extends ConsumerState<KnowledgeBaseScreen> {
           const Padding(
             padding: EdgeInsets.all(16),
             child: Text(
-              'Documents remain on this device. Search uses local word matching; '
-              'only relevant excerpts are sent to Gemini when you ask a '
-              'supported online chat question. Imported content and source '
-              'details are unverified. Scanned-PDF OCR is not supported.',
+              'Documents stay on this device. Relevant excerpts may be sent '
+              'to Gemini. Sources are unverified; TXT and Markdown only '
+              '(no scanned PDFs).',
             ),
           ),
           Expanded(
@@ -254,10 +253,7 @@ class _KnowledgeBaseScreenState extends ConsumerState<KnowledgeBaseScreen> {
                   return const EmptyState(
                     icon: Icons.menu_book_outlined,
                     title: 'No local documents',
-                    message:
-                        'Import a UTF-8 text or Markdown reference to enable '
-                        'local retrieval. Retrieval is limited to the documents '
-                        'you add.',
+                    message: 'Import text or Markdown files to search your references locally.',
                   );
                 }
                 return ListView.separated(

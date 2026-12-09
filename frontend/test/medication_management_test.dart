@@ -77,7 +77,7 @@ void main() {
     expect(find.text('Offline medicine'), findsOneWidget);
     expect(find.text('Stock and refill'), findsOneWidget);
     expect(
-      find.text('Identity resolution is stored on this device when reviewed.'),
+      find.text('Identity review results are saved on this device.'),
       findsOneWidget,
     );
     expect(find.byKey(const Key('add-schedule')), findsOneWidget);
@@ -101,6 +101,8 @@ void main() {
       find.byKey(const Key('medicine-name')),
       'Synthetic test medication',
     );
+    await tester.tap(find.byKey(const Key('medicine-more-details')));
+    await tester.pumpAndSettle();
     await tester.enterText(find.byKey(const Key('medicine-dosage')), '1.2345');
     await tester.tap(find.byKey(const Key('save-medication')));
     await tester.pumpAndSettle();
@@ -143,10 +145,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Paused'));
     await tester.pumpAndSettle();
-    expect(
-      find.textContaining('No medication history will be deleted'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('History stays unchanged'), findsOneWidget);
     await tester.tap(find.text('Confirm'));
     await tester.pumpAndSettle();
     expect(repository.medications.single.status, 'paused');
