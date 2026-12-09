@@ -1,0 +1,35 @@
+# Environment configuration and secrets
+**/.env
+**/.env.*
+!**/.env.example
+**/local.properties
+**/key.properties
+**/*.jks
+**/*.keystore
+**/*.p12
+**/*.pfx
+
+# Local data and Python environments
+**/*.db
+**/*.sqlite
+**/*.sqlite3
+backend/data/
+**/.venv/
+**/__pycache__/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+
+# Flutter, Android, and generated build output
+**/.dart_tool/
+**/build/
+**/.gradle/
+**/.flutter-plugins-dependencies
+**/.packages
+**/Generated.xcconfig
+**/Pods/
+
+# Local editor and operating-system files
+.vscode/
+**/.idea/
+**/.DS_Store
