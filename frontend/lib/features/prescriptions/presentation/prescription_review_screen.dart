@@ -9,6 +9,7 @@ import '../../medications/providers.dart';
 import '../../safety/providers.dart';
 import '../data/prescription_errors.dart';
 import '../data/prescription_models.dart';
+import 'prescription_ocr_consent.dart';
 import '../providers.dart';
 
 const _reviewFields = <String, String>{
@@ -160,6 +161,7 @@ class _PrescriptionReviewScreenState
       );
       return;
     }
+    if (!await confirmPrescriptionImageSharing(context) || !mounted) return;
     final repository = ref.read(prescriptionRepositoryProvider);
     final ocrService = ref.read(prescriptionOcrServiceProvider);
     setState(() => _extracting = true);

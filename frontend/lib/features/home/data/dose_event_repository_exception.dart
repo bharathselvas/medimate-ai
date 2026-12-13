@@ -4,6 +4,7 @@ enum DoseEventRepositoryError {
   rangeTooLarge,
   unsupportedStatus,
   invalidActualTakenAt,
+  eventCancelled,
 }
 
 class DoseEventRepositoryException implements Exception {

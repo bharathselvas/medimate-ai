@@ -7,7 +7,6 @@ import 'package:medimate_ai/features/home/data/dose_event_repository_exception.d
 import 'package:medimate_ai/features/medications/data/medication_repository.dart';
 import 'package:medimate_ai/features/medications/data/schedule_repository.dart';
 import 'package:medimate_ai/features/medications/data/stock_repository.dart';
-import 'package:medimate_ai/features/medications/data/stock_repository_exception.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -183,25 +182,33 @@ void main() {
     },
   );
 
-  test('insufficient stock leaves status and ledger unchanged', () async {
+  test('insufficient stock never blocks recording a dose as taken', () async {
     await recordStock('1');
-    await expectLater(
-      events.updateStatus(eventId, 'taken'),
-      throwsA(
-        isA<StockRepositoryException>().having(
-          (error) => error.code,
-          'code',
-          StockRepositoryError.insufficientStock,
-        ),
-      ),
-    );
-    expect((await events.get(eventId)).status, 'scheduled');
+    final taken = await events.updateStatus(eventId, 'taken');
+    expect(taken.status, 'taken');
+    expect(taken.inventoryIssueCode, 'insufficientStock');
     expect((await stock.get(medicationId)).currentQuantity, '1');
     expect(await stock.transactions(medicationId), hasLength(1));
+
+    await stock.addTransaction(
+      medicationId,
+      transactionType: 'addition',
+      quantity: '10',
+      quantityUnit: 'tablet',
+    );
+    final retried = await events.updateStatus(eventId, 'taken');
+    expect(retried.status, 'taken');
+    expect(retried.inventoryIssueCode, isNull);
+    expect((await stock.get(medicationId)).currentQuantity, '9.75');
+    expect(
+      (await stock.transactions(medicationId))
+          .where((item) => item.transactionType == 'dose_deduction'),
+      hasLength(1),
+    );
   });
 
   test(
-    'dose and ledger writes roll back together when dose update fails',
+    'dose update failure preserves both its previous status and inventory',
     () async {
       await recordStock('10');
       final db = await database.database;
@@ -222,11 +229,13 @@ void main() {
     },
   );
 
-  test('reversal failure rolls back dose correction', () async {
-    await recordStock('10');
-    await events.updateStatus(eventId, 'taken');
-    final db = await database.database;
-    await db.execute('''
+  test(
+    'reversal failure preserves dose correction and reports inventory issue',
+    () async {
+      await recordStock('10');
+      await events.updateStatus(eventId, 'taken');
+      final db = await database.database;
+      await db.execute('''
       CREATE TRIGGER reject_reversal
       BEFORE INSERT ON stock_transactions
       WHEN NEW.transaction_type = 'dose_reversal'
@@ -234,14 +243,34 @@ void main() {
         SELECT RAISE(ABORT, 'forced reversal failure');
       END
     ''');
-    await expectLater(
-      events.updateStatus(eventId, 'skipped'),
-      throwsA(isA<DatabaseException>()),
-    );
-    expect((await events.get(eventId)).status, 'taken');
-    expect((await stock.get(medicationId)).currentQuantity, '8.75');
-    expect(await stock.transactions(medicationId), hasLength(2));
-  });
+      final corrected = await events.updateStatus(eventId, 'skipped');
+      expect(corrected.status, 'skipped');
+      expect(corrected.inventoryIssueCode, 'inventory_update_failed');
+      expect((await stock.get(medicationId)).currentQuantity, '8.75');
+      expect(await stock.transactions(medicationId), hasLength(2));
+    },
+  );
+
+  test(
+    'unknown and mismatched inventory do not block adherence status',
+    () async {
+      final unknown = await events.updateStatus(eventId, 'taken');
+      expect(unknown.status, 'taken');
+      expect(unknown.inventoryIssueCode, 'missingStockUnit');
+
+      await events.updateStatus(eventId, 'skipped');
+      await stock.addTransaction(
+        medicationId,
+        transactionType: 'initial_stock',
+        quantity: '10',
+        quantityUnit: 'capsule',
+      );
+      final mismatch = await events.updateStatus(eventId, 'taken');
+      expect(mismatch.status, 'taken');
+      expect(mismatch.inventoryIssueCode, 'doseUnitConflict');
+      expect((await stock.get(medicationId)).currentQuantity, '10');
+    },
+  );
 
   test('concurrent repeated Taken requests create one deduction', () async {
     await recordStock('10');

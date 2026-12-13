@@ -3,7 +3,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:sqflite/sqflite.dart' as sqflite;
 
 const appDatabaseName = 'medimate_ai.db';
-const appDatabaseVersion = 10;
+const appDatabaseVersion = 11;
 
 class AppDatabase {
   AppDatabase._(this._database);
@@ -66,6 +66,8 @@ class AppDatabase {
           await _createSchemaV9(database, version);
         case 10:
           await _createSchemaV10(database, version);
+        case 11:
+          await _createSchemaV11(database, version);
       }
     }
   }
@@ -101,6 +103,9 @@ class AppDatabase {
     }
     if (version >= 10) {
       await _createSchemaV10(database, version);
+    }
+    if (version >= 11) {
+      await _createSchemaV11(database, version);
     }
   }
 
@@ -673,5 +678,67 @@ class AppDatabase {
         source_text IS NULL OR length(source_text) <= 2000
       )
     ''');
+  }
+
+  static Future<void> _createSchemaV11(Database database, int _) async {
+    final doseEvents = await database.rawQuery(
+      "SELECT name FROM sqlite_master "
+      "WHERE type = 'table' AND name = 'dose_events'",
+    );
+    if (doseEvents.isEmpty) return;
+    await database.execute('''
+      ALTER TABLE dose_events
+      ADD COLUMN cancelled_at TEXT
+    ''');
+    await database.execute('''
+      ALTER TABLE dose_events
+      ADD COLUMN inventory_issue_code TEXT CHECK (
+        inventory_issue_code IS NULL OR
+        length(inventory_issue_code) BETWEEN 1 AND 100
+      )
+    ''');
+    await database.execute('''
+      CREATE TABLE dose_event_status_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        dose_event_id INTEGER NOT NULL
+          REFERENCES dose_events(id) ON DELETE CASCADE,
+        previous_status TEXT CHECK (
+          previous_status IS NULL OR
+          previous_status IN ('scheduled', 'taken', 'skipped', 'missed', 'cancelled')
+        ),
+        new_status TEXT NOT NULL CHECK (
+          new_status IN ('scheduled', 'taken', 'skipped', 'missed', 'cancelled')
+        ),
+        source TEXT NOT NULL CHECK (
+          source IN ('migration', 'generation', 'user', 'schedule_reconciliation')
+        ),
+        recorded_at TEXT NOT NULL
+      )
+    ''');
+    final columns = {
+      for (final row in await database.rawQuery(
+        'PRAGMA table_info(dose_events)',
+      ))
+        row['name'],
+    };
+    if (columns.contains('status') && columns.contains('updated_at')) {
+      await database.execute('''
+        INSERT INTO dose_event_status_history (
+          dose_event_id, previous_status, new_status, source, recorded_at
+        )
+        SELECT id, NULL, status, 'migration', updated_at
+        FROM dose_events
+      ''');
+    }
+    await database.execute('''
+      CREATE INDEX ix_dose_event_status_history_event
+      ON dose_event_status_history(dose_event_id, id)
+    ''');
+    if (columns.contains('scheduled_at')) {
+      await database.execute('''
+        CREATE INDEX ix_dose_events_cancelled_scheduled
+        ON dose_events(cancelled_at, scheduled_at)
+      ''');
+    }
   }
 }

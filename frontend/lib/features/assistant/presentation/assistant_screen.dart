@@ -9,6 +9,7 @@ import '../../knowledge/data/knowledge_repository.dart';
 import '../../knowledge/presentation/knowledge_base_screen.dart';
 import '../data/chat_errors.dart';
 import '../data/chat_models.dart';
+import '../data/personal_context.dart';
 import '../providers.dart';
 
 class AssistantScreen extends ConsumerStatefulWidget {
@@ -135,6 +136,18 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       }
     });
     try {
+      final selection = PersonalContextSelection.forQuestion(content);
+      final consentStore = ref.read(personalContextConsentStoreProvider);
+      var sharingAllowed = await consentStore.isEnabled();
+      if (!selection.isEmpty && !sharingAllowed) {
+        sharingAllowed = await _requestPersonalContextConsent(selection);
+        if (sharingAllowed) await consentStore.setEnabled(true);
+      }
+      final personalContext = selection.isEmpty
+          ? null
+          : await ref
+                .read(personalContextServiceProvider)
+                .prepare(selection, sharingAllowed: sharingAllowed);
       var sessionId = _sessionId;
       if (sessionId == null) {
         final session = await ref.read(chatRepositoryProvider).createSession();
@@ -149,7 +162,13 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       }
       final turn = await ref
           .read(chatRepositoryProvider)
-          .send(sessionId, content, clientRequestId: _pendingRequestId);
+          .send(
+            sessionId,
+            content,
+            clientRequestId: _pendingRequestId,
+            personalContext: personalContext,
+            personalContextConsent: sharingAllowed,
+          );
       if (!mounted) return;
       setState(() {
         _sessionId = turn.sessionId;
@@ -179,6 +198,97 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
                   'retrying is safe.';
       });
     }
+  }
+
+  Future<bool> _requestPersonalContextConsent(
+    PersonalContextSelection selection,
+  ) async {
+    final categories = selection.categories
+        .map(_contextCategoryLabel)
+        .join(', ');
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Share selected health records?'),
+            content: Text(
+              'To answer this question about your records, MediMate can send '
+              'only relevant $categories to Google Gemini. This information '
+              'leaves this device. Only profile fields directly requested '
+              'may be included; complete prescription images are never sent '
+              'as ordinary chat context. You can decline and continue with '
+              'general chat, or turn sharing off later in Assistant settings.',
+            ),
+            actions: [
+              TextButton(
+                key: const Key('personal-context-decline'),
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Not now'),
+              ),
+              FilledButton(
+                key: const Key('personal-context-accept'),
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Allow sharing'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> _showPersonalContextSettings() async {
+    final store = ref.read(personalContextConsentStoreProvider);
+    var sharingEnabled = await store.isEnabled();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Personal record sharing'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'When enabled, only records relevant to a personal question '
+                'may be sent to Google Gemini. This can include medicines, '
+                'allergies, conditions, schedules, and dose history. Your '
+                'profile fields are included only when directly requested; '
+                'complete prescription images are not shared by ordinary chat.',
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                key: const Key('personal-context-sharing-toggle'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Allow personal record sharing'),
+                value: sharingEnabled,
+                onChanged: (value) async {
+                  try {
+                    await store.setEnabled(value);
+                    setDialogState(() => sharingEnabled = value);
+                  } catch (_) {
+                    if (mounted) {
+                      setState(
+                        () => _errorMessage = 'Could not save the personal record sharing setting.',
+                      );
+                    }
+                  }
+                },
+              ),
+              const Text(
+                'General chat and local medication features remain available '
+                'when sharing is off.',
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _retryHistory() async {
@@ -503,6 +613,12 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
             icon: const Icon(Icons.menu_book_outlined),
           ),
           IconButton(
+            key: const Key('personal-context-settings'),
+            tooltip: 'Personal record sharing',
+            onPressed: _showPersonalContextSettings,
+            icon: const Icon(Icons.health_and_safety_outlined),
+          ),
+          IconButton(
             tooltip: 'Conversation history',
             onPressed: _showHistory,
             icon: const Icon(Icons.history),
@@ -576,9 +692,8 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           const Padding(
             padding: EdgeInsets.fromLTRB(18, 8, 18, 4),
             child: Text(
-              'Non-emergency messages go to Gemini. Saved medicine, profile, '
-              'and allergy records stay on this device; relevant document '
-              'excerpts may be shared.',
+              'Messages and relevant document excerpts go to Gemini. Local '
+              'health records are shared only with your permission.',
               key: Key('chat-privacy-notice'),
               textAlign: TextAlign.center,
             ),
@@ -623,6 +738,17 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       ),
     );
   }
+
+  String _contextCategoryLabel(PersonalContextKind kind) => switch (kind) {
+    PersonalContextKind.profile => 'the profile details you asked about',
+    PersonalContextKind.medications => 'current medication records',
+    PersonalContextKind.allergies => 'recorded allergies',
+    PersonalContextKind.conditions => 'recorded conditions',
+    PersonalContextKind.schedules => 'active schedules',
+    PersonalContextKind.todayDoses => 'today’s dose records',
+    PersonalContextKind.doseHistory => 'recent dose history',
+    PersonalContextKind.upcomingDoses => 'upcoming dose records',
+  };
 }
 
 class _EmptyConversation extends StatelessWidget {

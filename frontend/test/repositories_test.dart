@@ -25,7 +25,7 @@ void main() {
       final assessment = await SafetyRepository(Future.value(database))
           .assessment();
 
-      expect(assessment.assessmentStatus, 'unavailable');
+      expect(assessment.assessmentStatus, 'no_active_medications');
       expect(assessment.activeMedicationCount, 0);
       expect(assessment.interactionStatus, 'unavailable');
       expect(
@@ -38,7 +38,7 @@ void main() {
             .status,
         'unavailable',
       );
-      expect(assessment.message, contains('not a safety clearance'));
+      expect(assessment.message, contains('No active medicine record'));
     },
   );
 }

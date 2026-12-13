@@ -308,21 +308,51 @@ class _MedicationDetailsContentState
             ),
           SelectableText(identity.sourceUrl),
         ],
+        if (result.status != 'resolved' && result.candidates.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text(
+            'Which one matches your medicine? Tap to choose.',
+            style: Theme.of(context).textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 4),
+        ],
         for (final candidate in result.candidates) ...[
-          const Divider(),
-          Text(
-            candidate.canonicalName,
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          Text(
-            [
-              '${candidate.providerKey} ${candidate.providerIdentifier}',
-              if (candidate.strength != null) candidate.strength!,
-              if (candidate.dosageForm != null) candidate.dosageForm!,
-            ].join(' · '),
-          ),
+          const Divider(height: 1),
+          if (result.status == 'resolved')
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    candidate.canonicalName,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  Text(_candidateSubtitle(candidate)),
+                ],
+              ),
+            )
+          else
+            ListTile(
+              key: Key('identity-candidate-${candidate.providerIdentifier}'),
+              contentPadding: EdgeInsets.zero,
+              enabled: !_resolvingIdentity,
+              title: Text(candidate.canonicalName),
+              subtitle: Text(_candidateSubtitle(candidate)),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _selectCandidate(candidate),
+            ),
         ],
         const SizedBox(height: 12),
+        Text(
+          'Review identity sends the medicine name to RxNorm at the U.S. '
+          'National Library of Medicine. Strength, form, and route are used '
+          'on-device to filter results. This is terminology lookup, not a '
+          'safety check.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
         OutlinedButton.icon(
           onPressed: _resolvingIdentity ? null : _resolveIdentity,
           icon: _resolvingIdentity
@@ -645,7 +675,11 @@ class _MedicationDetailsContentState
           .read(medicationRepositoryProvider)
           .changeStatus(_medicationId, nextStatus);
       if (!mounted) return;
-      refreshLocalMedicationViews(ref, medicationId: _medicationId);
+      refreshLocalMedicationViews(
+        ref,
+        medicationId: _medicationId,
+        refreshSafety: true,
+      );
       await ref
           .read(reminderNotificationControllerProvider.notifier)
           .onLocalDataChanged();
@@ -669,11 +703,65 @@ class _MedicationDetailsContentState
           .resolveIdentity(_medicationId);
       if (!mounted) return;
       ref.invalidate(medicationDetailsProvider(_medicationId));
+      refreshLocalMedicationViews(
+        ref,
+        medicationId: _medicationId,
+        refreshSafety: true,
+      );
       _showMessage(result.message);
     } on AppException catch (error) {
       if (mounted) _showMessage(error.message);
     } catch (_) {
       if (mounted) _showMessage('Could not review medicine identity.');
+    } finally {
+      if (mounted) setState(() => _resolvingIdentity = false);
+    }
+  }
+
+  Future<void> _selectCandidate(MedicationIdentity candidate) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Use this match?'),
+        content: Text(
+          '${candidate.canonicalName}\n\nWe’ll use its ingredients for '
+          'allergy and repeated-ingredient checks. Your medicine name stays '
+          'the same.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Use this match'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _resolvingIdentity = true);
+    try {
+      final result = await ref
+          .read(medicationRelatedRepositoryProvider)
+          .selectCandidate(_medicationId, candidate);
+      if (!mounted) return;
+      ref.invalidate(medicationDetailsProvider(_medicationId));
+      refreshLocalMedicationViews(
+        ref,
+        medicationId: _medicationId,
+        refreshSafety: true,
+      );
+      _showMessage(
+        result.status == 'resolved'
+            ? 'Matched. This medicine is now included in safety checks.'
+            : result.message,
+      );
+    } on AppException catch (error) {
+      if (mounted) _showMessage(error.message);
+    } catch (_) {
+      if (mounted) _showMessage('Could not save this match.');
     } finally {
       if (mounted) setState(() => _resolvingIdentity = false);
     }
@@ -1151,3 +1239,9 @@ String _formatTime(BuildContext context, String value) {
   if (hour == null || minute == null) return value;
   return TimeOfDay(hour: hour, minute: minute).format(context);
 }
+
+String _candidateSubtitle(MedicationIdentity candidate) => [
+  '${candidate.providerKey} ${candidate.providerIdentifier}',
+  if (candidate.strength != null) candidate.strength!,
+  if (candidate.dosageForm != null) candidate.dosageForm!,
+].join(' · ');

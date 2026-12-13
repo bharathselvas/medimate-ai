@@ -19,7 +19,6 @@ const _notificationTitle = 'Medication reminder';
 const _channelId = 'medication_reminders';
 const _channelName = 'Medication reminders';
 const _channelDescription = 'Reminders for scheduled medication doses.';
-const _scheduleHorizonDays = 30;
 // Keep a reserve below Android's per-app alarm limit for unrelated alarms.
 const _maximumPendingDoseNotifications = 450;
 
@@ -283,6 +282,9 @@ class ReminderNotificationService {
   Future<void> setShowMedicationNames(bool show) =>
       _preferences.setShowMedicationNames(show);
 
+  Future<DoseGenerationResult> generateDoseEvents({int horizonDays = 30}) =>
+      _doseEvents.generateUpcoming(horizonDays: horizonDays);
+
   Future<void> cancelDoseNotifications() async {
     final pending = await _platform.pendingRequests();
     for (final request in pending) {
@@ -293,6 +295,11 @@ class ReminderNotificationService {
   }
 
   Future<ReminderSyncResult> synchronize() async {
+    await generateDoseEvents();
+    return synchronizeNotifications();
+  }
+
+  Future<ReminderSyncResult> synchronizeNotifications() async {
     final preferences = await _preferences.load();
     if (!preferences.enabled) {
       await cancelDoseNotifications();
@@ -311,10 +318,7 @@ class ReminderNotificationService {
     final profileTimezone = await _profile.timezone();
     final now = _clock().toUtc();
     final startDate = currentDateInTimezone(profileTimezone, now: now);
-    final endDate = startDate.add(
-      const Duration(days: _scheduleHorizonDays - 1),
-    );
-    await _doseEvents.generate(startDate: startDate, endDate: endDate);
+    final endDate = startDate.add(const Duration(days: 29));
 
     final schedules = await _schedules.list();
     final medications = await _medications.list();

@@ -555,7 +555,11 @@ class _MedicationFormState extends ConsumerState<_MedicationForm> {
             .saveResolution(savedMedication, _identityResult!);
       }
       if (!mounted) return;
-      refreshLocalMedicationViews(ref, medicationId: medication?.id);
+      refreshLocalMedicationViews(
+        ref,
+        medicationId: medication?.id,
+        refreshSafety: true,
+      );
       await ref
           .read(reminderNotificationControllerProvider.notifier)
           .onLocalDataChanged();

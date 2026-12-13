@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 
 import '../../../core/database/app_database.dart';
 import '../../home/data/dose_event.dart';
+import '../../home/data/dose_event_cancellation.dart';
 import 'medication.dart';
 import 'medication_management_models.dart';
 import 'medication_repository_exception.dart';
@@ -113,12 +114,23 @@ class MedicationRepository {
       if (rows.isEmpty) _notFound();
       final current = _fromRow(rows.single);
       final fields = _normalize(values, existing: current);
+      final dateBoundsChanged =
+          _dateTextValue(fields['start_date']) !=
+              _dateTextValue(current.startDate) ||
+          _dateTextValue(fields['end_date']) != _dateTextValue(current.endDate);
       await transaction.update(
         'medications',
         {...fields, 'updated_at': now},
         where: 'id = ?',
         whereArgs: [medicationId],
       );
+      if (dateBoundsChanged) {
+        await cancelFutureScheduledDoseEvents(
+          transaction,
+          medicationId: medicationId,
+          recordedAt: now,
+        );
+      }
       final updated = await transaction.query(
         'medications',
         where: 'id = ?',
@@ -162,6 +174,13 @@ class MedicationRepository {
         where: 'id = ?',
         whereArgs: [medicationId],
       );
+      if (status != 'active') {
+        await cancelFutureScheduledDoseEvents(
+          transaction,
+          medicationId: medicationId,
+          recordedAt: now,
+        );
+      }
       final updated = await transaction.query(
         'medications',
         where: 'id = ?',
@@ -458,6 +477,16 @@ class MedicationRepository {
 
   static DateTime? _dateTime(String? value) =>
       value == null ? null : DateTime.parse(value).toUtc();
+
+  static String? _dateTextValue(Object? value) {
+    if (value == null) return null;
+    if (value is DateTime) {
+      return '${value.year.toString().padLeft(4, '0')}-'
+          '${value.month.toString().padLeft(2, '0')}-'
+          '${value.day.toString().padLeft(2, '0')}';
+    }
+    return value.toString();
+  }
 
   static String _timestamp() => DateTime.now().toUtc().toIso8601String();
 

@@ -45,6 +45,7 @@ void main() {
         'chat_messages',
         'chat_sessions',
         'conditions',
+        'dose_event_status_history',
         'dose_events',
         'knowledge_chunks',
         'knowledge_documents',

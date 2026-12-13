@@ -45,7 +45,7 @@ void main() {
     final futureDatabase = Future.value(database);
     profile = ProfileRepository(futureDatabase);
     medications = MedicationRepository(futureDatabase);
-    schedules = ScheduleRepository(futureDatabase);
+    schedules = ScheduleRepository(futureDatabase, clock: () => now);
     doses = DoseEventRepository(futureDatabase, clock: () => now);
     stock = StockRepository(futureDatabase, clock: () => now);
     await profile.saveProfile(timezone: 'UTC');
@@ -419,6 +419,7 @@ void main() {
     );
 
     await controller.initialize(onTap: (_) {});
+    await controller.initialSync;
     expect(platform.pending, hasLength(30));
     expect(
       container.read(reminderNotificationControllerProvider).syncStatus,
@@ -493,6 +494,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    expect(platform.onTap, isNotNull);
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(router.routeInformationProvider.value.uri.path, '/dose-events/42');
     expect(find.text('Dose reminder'), findsOneWidget);
     expect(find.text('Mark as taken'), findsOneWidget);
     expect(find.text('Mark as skipped'), findsOneWidget);
@@ -525,6 +530,7 @@ void main() {
     );
 
     await controller.initialize(onTap: (_) {});
+    await controller.initialSync;
 
     final state = container.read(reminderNotificationControllerProvider);
     expect(state.syncStatus, ReminderSyncStatus.failed);

@@ -1,18 +1,21 @@
 import 'package:sqflite/sqflite.dart';
 
 import '../../../core/database/app_database.dart';
+import '../../home/data/dose_event_cancellation.dart';
 import 'medication_management_models.dart';
 import 'schedule_recurrence_service.dart';
 import 'schedule_repository_exception.dart';
 
 class ScheduleRepository {
-  const ScheduleRepository(
+  ScheduleRepository(
     this._database, {
     this.recurrence = const ScheduleRecurrenceService(),
-  });
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
 
   final Future<AppDatabase> _database;
   final ScheduleRecurrenceService recurrence;
+  final DateTime Function() _clock;
 
   Future<List<MedicationSchedule>> list() async {
     final database = await _database;
@@ -119,6 +122,11 @@ class ScheduleRepository {
         where: 'id = ?',
         whereArgs: [scheduleId],
       );
+      await cancelFutureScheduledDoseEvents(
+        transaction,
+        scheduleId: scheduleId,
+        recordedAt: now,
+      );
     });
     return get(scheduleId);
   }
@@ -156,12 +164,20 @@ class ScheduleRepository {
         where: 'id = ?',
         whereArgs: [scheduleId],
       );
+      if (!isActive) {
+        await cancelFutureScheduledDoseEvents(
+          transaction,
+          scheduleId: scheduleId,
+          recordedAt: now,
+        );
+      }
     });
     return get(scheduleId);
   }
 
   Future<void> delete(int scheduleId) async {
     final database = await _database;
+    final now = _timestamp();
     await database.transaction((transaction) async {
       final existing = await transaction.query(
         'schedules',
@@ -181,9 +197,14 @@ class ScheduleRepository {
       if (events.isNotEmpty) {
         await transaction.update(
           'schedules',
-          {'is_active': 0, 'updated_at': _timestamp()},
+          {'is_active': 0, 'updated_at': now},
           where: 'id = ?',
           whereArgs: [scheduleId],
+        );
+        await cancelFutureScheduledDoseEvents(
+          transaction,
+          scheduleId: scheduleId,
+          recordedAt: now,
         );
       } else {
         await transaction.delete(
@@ -234,7 +255,7 @@ class ScheduleRepository {
   static DateTime? _date(String? value) =>
       value == null ? null : DateTime.parse(value);
 
-  static String _timestamp() => DateTime.now().toUtc().toIso8601String();
+  String _timestamp() => _clock().toUtc().toIso8601String();
 
   static bool _scheduleRestrictedMedicationStatus(String status) =>
       status == 'completed' || status == 'discontinued';

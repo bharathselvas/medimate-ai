@@ -9,16 +9,24 @@ import 'package:medimate_ai/features/assistant/data/chat_models.dart';
 import 'package:medimate_ai/features/assistant/data/chat_repository.dart';
 import 'package:medimate_ai/features/assistant/presentation/assistant_screen.dart';
 import 'package:medimate_ai/features/assistant/providers.dart';
+import 'package:medimate_ai/features/assistant/data/personal_context.dart';
+import 'package:medimate_ai/features/assistant/data/personal_context_consent.dart';
+import 'package:medimate_ai/features/assistant/data/personal_context_service.dart';
 import 'package:medimate_ai/features/knowledge/data/knowledge_repository.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
   testWidgets('empty chat explains privacy and medical safety', (tester) async {
     final repository = _FakeChatRepository();
     await _mount(tester, repository);
 
     expect(find.text('Ask a health question'), findsOneWidget);
     expect(find.text('Common side effects?'), findsOneWidget);
-    expect(find.textContaining('stay on this device'), findsOneWidget);
+    expect(find.textContaining('only with your permission'), findsOneWidget);
     expect(find.textContaining('relevant document excerpts'), findsOneWidget);
     expect(find.textContaining('Not for diagnosis'), findsOneWidget);
   });
@@ -142,6 +150,73 @@ void main() {
     );
   });
 
+  testWidgets('personal record sharing requires affirmative consent', (
+    tester,
+  ) async {
+    final repository = _FakeChatRepository();
+    await _mount(
+      tester,
+      repository,
+      contextService: _unavailableContextService(),
+    );
+    await tester.enterText(
+      find.byKey(const Key('chat-message-input')),
+      'What medicines am I taking?',
+    );
+    await tester.tap(find.byKey(const Key('chat-send-button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('Share selected health records?'), findsOneWidget);
+    expect(find.textContaining('current medication records'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('personal-context-accept')));
+    await tester.pumpAndSettle();
+
+    expect(repository.sendCalls, 1);
+    expect(repository.lastPersonalContext?.shared, isTrue);
+    expect(
+      repository.lastPersonalContext?.sections.single.status,
+      PersonalContextStatus.unavailable,
+    );
+    expect(repository.lastPersonalContextConsent, isTrue);
+    expect(await const PersonalContextConsentStore().isEnabled(), isTrue);
+
+    await tester.tap(find.byKey(const Key('personal-context-settings')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('personal-context-sharing-toggle')));
+    await tester.pumpAndSettle();
+    expect(await const PersonalContextConsentStore().isEnabled(), isFalse);
+  });
+
+  testWidgets('declining personal context keeps general chat available', (
+    tester,
+  ) async {
+    final repository = _FakeChatRepository();
+    await _mount(
+      tester,
+      repository,
+      contextService: _unavailableContextService(),
+    );
+    await tester.enterText(
+      find.byKey(const Key('chat-message-input')),
+      'What medicines am I taking?',
+    );
+    await tester.tap(find.byKey(const Key('chat-send-button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.byKey(const Key('personal-context-decline')));
+    await tester.pumpAndSettle();
+
+    expect(repository.sendCalls, 1);
+    expect(repository.lastPersonalContext?.shared, isFalse);
+    expect(
+      repository.lastPersonalContext?.sections.single.status,
+      PersonalContextStatus.notShared,
+    );
+    expect(repository.lastPersonalContextConsent, isFalse);
+    expect(await const PersonalContextConsentStore().isEnabled(), isFalse);
+  });
+
   testWidgets('duplicate sends are blocked while a request is pending', (
     tester,
   ) async {
@@ -245,14 +320,45 @@ void main() {
   });
 }
 
-Future<void> _mount(WidgetTester tester, _FakeChatRepository repository) async {
+Future<void> _mount(
+  WidgetTester tester,
+  _FakeChatRepository repository, {
+  PersonalContextService? contextService,
+}) async {
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [chatRepositoryProvider.overrideWithValue(repository)],
+      overrides: [
+        chatRepositoryProvider.overrideWithValue(repository),
+        if (contextService != null)
+          personalContextServiceProvider.overrideWithValue(contextService),
+      ],
       child: const MaterialApp(home: AssistantScreen()),
     ),
   );
   await tester.pumpAndSettle();
+}
+
+PersonalContextService _unavailableContextService() {
+  return _UnavailablePersonalContextService();
+}
+
+class _UnavailablePersonalContextService implements PersonalContextService {
+  @override
+  Future<PersonalContextSnapshot> prepare(
+    PersonalContextSelection selection, {
+    required bool sharingAllowed,
+  }) async => PersonalContextSnapshot(
+    shared: sharingAllowed,
+    sections: [
+      for (final category in selection.categories)
+        PersonalContextSection(
+          kind: category,
+          status: sharingAllowed
+              ? PersonalContextStatus.unavailable
+              : PersonalContextStatus.notShared,
+        ),
+    ],
+  );
 }
 
 Future<void> _sendMessage(WidgetTester tester, String message) async {
@@ -315,6 +421,8 @@ class _FakeChatRepository implements ChatRepository {
   final Map<int, List<ChatMessage>> messagesBySession;
   final List<String?> requestIds = [];
   int sendCalls = 0;
+  PersonalContextSnapshot? lastPersonalContext;
+  bool? lastPersonalContextConsent;
   int _nextSessionId = 20;
   int _nextMessageId = 200;
   int sendFailuresRemaining = 0;
@@ -391,8 +499,12 @@ class _FakeChatRepository implements ChatRepository {
     int sessionId,
     String content, {
     String? clientRequestId,
+    PersonalContextSnapshot? personalContext,
+    bool personalContextConsent = false,
   }) async {
     sendCalls++;
+    lastPersonalContext = personalContext;
+    lastPersonalContextConsent = personalContextConsent;
     requestIds.add(clientRequestId);
     if (sendGate case final gate?) await gate.future;
     if (sendFailuresRemaining > 0) {

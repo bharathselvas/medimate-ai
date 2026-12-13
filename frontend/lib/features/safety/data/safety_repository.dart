@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import '../../../core/database/app_database.dart';
 import '../../medications/data/medication_management_models.dart';
+import '../../profile/data/profile_repository.dart';
+import '../../reminders/data/profile_time.dart' as profile_time;
 import 'safety_assessment.dart';
 
 const _incompleteMessage =
@@ -14,19 +16,30 @@ const _interactionUnavailableMessage =
     'combination is safe.';
 
 class SafetyRepository {
-  const SafetyRepository(this._database);
+  const SafetyRepository(this._database, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
 
   final Future<AppDatabase> _database;
+  final DateTime Function() _clock;
 
   Future<SafetyAssessment> assessment() async {
     final appDatabase = await _database;
     final database = await appDatabase.database;
-    final medications = await database.query(
+    final now = _clock().toUtc();
+    final timezoneName = await ProfileRepository(_database).timezone();
+    final profileDate = profile_time.currentDateInTimezone(
+      timezoneName,
+      now: now,
+    );
+    final medicationRows = await database.query(
       'medications',
       where: 'status = ?',
       whereArgs: ['active'],
       orderBy: 'id',
     );
+    final medications = medicationRows
+        .where((row) => _isCurrentMedication(row, profileDate))
+        .toList();
     final allergies = await database.query('allergies', orderBy: 'id');
     final resolutions = await database.query('medication_identity_resolutions');
     final resolutionByMedication = {
@@ -207,13 +220,27 @@ class SafetyRepository {
           ),
         )
         .toList();
+    final assessmentStatus = medications.isEmpty
+        ? 'no_active_medications'
+        : checksPerformed.isEmpty
+        ? 'no_meaningful_assessment'
+        : checksUnavailable.isEmpty
+        ? 'completed'
+        : 'partially_assessed';
+    final assessmentMessage = switch (assessmentStatus) {
+      'no_active_medications' =>
+        'No active medicine record is within its inclusive start and end dates '
+            'for the profile timezone.',
+      'no_meaningful_assessment' =>
+        'No meaningful medicine identity or ingredient checks could be '
+            'performed because the required identity information is unavailable.',
+      _ => _incompleteMessage,
+    };
 
     return SafetyAssessment(
-      assessmentTimestamp: DateTime.now().toUtc(),
-      assessmentStatus: medications.isEmpty
-          ? 'unavailable'
-          : 'partially_completed',
-      message: _incompleteMessage,
+      assessmentTimestamp: now,
+      assessmentStatus: assessmentStatus,
+      message: assessmentMessage,
       activeMedicationCount: medications.length,
       duplicateFindings: duplicateFindings,
       allergyFindings: allergyFindings,
@@ -238,6 +265,21 @@ class SafetyRepository {
       checkResults: results,
     );
   }
+
+  static bool _isCurrentMedication(
+    Map<String, Object?> medication,
+    DateTime profileDate,
+  ) {
+    final today = _day(profileDate);
+    final startDate = medication['start_date'] as String?;
+    final endDate = medication['end_date'] as String?;
+    return (startDate == null ||
+            !_day(DateTime.parse(startDate)).isAfter(today)) &&
+        (endDate == null || !_day(DateTime.parse(endDate)).isBefore(today));
+  }
+
+  static DateTime _day(DateTime date) =>
+      DateTime.utc(date.year, date.month, date.day);
 
   static _ResolutionIssue? _readResolution(
     Map<String, Object?>? resolution,

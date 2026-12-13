@@ -7,7 +7,6 @@ import 'package:medimate_ai/features/home/data/dose_event_repository_exception.d
 import 'package:medimate_ai/features/medications/data/medication_repository.dart';
 import 'package:medimate_ai/features/medications/data/medication_management_models.dart';
 import 'package:medimate_ai/features/medications/data/schedule_repository.dart';
-import 'package:medimate_ai/features/medications/data/schedule_repository_exception.dart';
 import 'package:medimate_ai/features/profile/data/profile_repository.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -19,10 +18,12 @@ void main() {
   late ScheduleRepository schedules;
   late DoseEventRepository events;
   late int medicationId;
+  late DateTime clockNow;
 
   setUpAll(sqfliteFfiInit);
 
   setUp(() async {
+    clockNow = DateTime.utc(2026, 1, 1);
     directory = await Directory.systemTemp.createTemp('medimate-dose-events-');
     databasePath = '${directory.path}/events.sqlite';
     database = await AppDatabase.open(
@@ -30,11 +31,11 @@ void main() {
       databasePath: databasePath,
     );
     medications = MedicationRepository(Future.value(database));
-    schedules = ScheduleRepository(Future.value(database));
-    events = DoseEventRepository(
+    schedules = ScheduleRepository(
       Future.value(database),
-      clock: () => DateTime.utc(2026, 1, 1),
+      clock: () => clockNow,
     );
+    events = DoseEventRepository(Future.value(database), clock: () => clockNow);
     medicationId = (await medications.create({
       'medicine_name': 'Dose test medicine',
     })).id;
@@ -122,6 +123,108 @@ void main() {
   });
 
   test(
+    'medication start and end dates are inclusive dose-generation bounds',
+    () async {
+      final boundedMedication = await medications.create({
+        'medicine_name': 'Date-bounded medicine',
+        'start_date': '2026-01-06',
+        'end_date': '2026-01-07',
+      });
+      await schedules.create(
+        boundedMedication.id,
+        _scheduleValues(
+          startDate: '2026-01-05',
+          endDate: '2026-01-09',
+          days: ['monday', 'tuesday', 'wednesday', 'thursday', 'friday'],
+        ),
+      );
+
+      await events.generate(
+        startDate: DateTime(2026, 1, 5),
+        endDate: DateTime(2026, 1, 9),
+      );
+
+      final boundedEvents = await events.list(
+        medicationId: boundedMedication.id,
+      );
+      expect(boundedEvents.map((event) => event.scheduledAt), [
+        DateTime.utc(2026, 1, 6, 8, 30),
+        DateTime.utc(2026, 1, 7, 8, 30),
+      ]);
+    },
+  );
+
+  test('deactivating one schedule cancels only its future doses and preserves history', () async {
+    final first = await createSchedule(
+      startDate: '2026-01-05',
+      endDate: '2026-01-07',
+      days: ['monday', 'tuesday', 'wednesday'],
+    );
+    final second = await createSchedule(
+      time: '10:00:00',
+      startDate: '2026-01-05',
+      endDate: '2026-01-07',
+      days: ['monday', 'tuesday', 'wednesday'],
+    );
+    await events.generate(
+      startDate: DateTime(2026, 1, 5),
+      endDate: DateTime(2026, 1, 7),
+    );
+    await schedules.setActive(first.id, false);
+
+    final scheduled = await events.list(status: 'scheduled');
+    final cancelled = await events.list(status: 'cancelled');
+    expect(scheduled, hasLength(3));
+    expect(scheduled.every((event) => event.scheduleId == second.id), isTrue);
+    expect(cancelled, hasLength(3));
+    expect(cancelled.every((event) => event.scheduleId == first.id), isTrue);
+    expect(
+      (await events.statusHistory(cancelled.first.id))
+          .map((change) => change.newStatus),
+      ['scheduled', 'cancelled'],
+    );
+  });
+
+  test('overdue status is unconfirmed, clock-based and reversible', () async {
+    await createSchedule(startDate: '2026-01-05');
+    await events.generate(
+      startDate: DateTime.utc(2026, 1, 5),
+      endDate: DateTime.utc(2026, 1, 5),
+    );
+    final eventId = (await events.list()).single.id;
+
+    clockNow = DateTime.utc(2026, 1, 5, 8);
+    expect((await events.get(eventId)).isOverdue, isFalse);
+    clockNow = DateTime.utc(2026, 1, 5, 8, 30, 1);
+    expect((await events.get(eventId)).isOverdue, isFalse);
+    clockNow = DateTime.utc(2026, 1, 5, 10, 30);
+    final atGraceBoundary = await events.get(eventId);
+    expect(atGraceBoundary.isOverdue, isTrue);
+    expect(atGraceBoundary.status, 'scheduled');
+
+    await database.close();
+    database = await AppDatabase.open(
+      factory: databaseFactoryFfi,
+      databasePath: databasePath,
+    );
+    events = DoseEventRepository(Future.value(database), clock: () => clockNow);
+    final restored = await events.get(eventId);
+    expect(restored.isOverdue, isTrue);
+    expect(restored.status, 'scheduled');
+
+    final taken = await events.updateStatus(eventId, 'taken');
+    expect(taken.status, 'taken');
+    expect(taken.actualTakenAt, clockNow);
+    final skipped = await events.updateStatus(eventId, 'skipped');
+    expect(skipped.status, 'skipped');
+    expect(skipped.actualTakenAt, isNull);
+    expect(
+      (await events.statusHistory(eventId)).map((change) => change.newStatus),
+      ['scheduled', 'taken', 'skipped'],
+    );
+  });
+
+  test(
     'generation is idempotent and uniqueness is per schedule instant',
     () async {
       await createSchedule();
@@ -160,7 +263,7 @@ void main() {
   });
 
   test(
-    'rejects nonexistent DST wall times and rolls back the full range',
+    'skips one nonexistent DST occurrence while preserving other schedules',
     () async {
       await setTimezone('America/Los_Angeles');
       await createSchedule(
@@ -169,20 +272,26 @@ void main() {
         endDate: '2026-03-08',
         days: ['friday', 'sunday'],
       );
-      await expectLater(
-        events.generate(
-          startDate: DateTime(2026, 3, 6),
-          endDate: DateTime(2026, 3, 8),
-        ),
-        throwsA(
-          isA<ScheduleRepositoryException>().having(
-            (error) => error.code,
-            'code',
-            ScheduleRepositoryError.nonexistentLocalTime,
-          ),
-        ),
+      await createSchedule(
+        time: '09:00:00',
+        startDate: '2026-03-08',
+        endDate: '2026-03-08',
+        days: ['sunday'],
       );
-      expect(await events.list(), isEmpty);
+
+      final result = await events.generateWithConflicts(
+        startDate: DateTime(2026, 3, 6),
+        endDate: DateTime(2026, 3, 8),
+      );
+
+      expect(result.createdCount, 2);
+      expect(result.conflicts, hasLength(1));
+      expect(result.conflicts.single.localDate, DateTime.utc(2026, 3, 8));
+      expect(result.conflicts.single.timezone, 'America/Los_Angeles');
+      expect((await events.list()).map((event) => event.scheduledTime), [
+        '02:30:00',
+        '09:00:00',
+      ]);
     },
   );
 
@@ -280,6 +389,61 @@ void main() {
     expect(saved.scheduledAt, DateTime.utc(2026, 1, 5, 8, 30));
     expect(saved.medicationId, medicationId);
   });
+
+  test(
+    'version 11 migration preserves dose events and seeds status history',
+    () async {
+      final oldPath = '${directory.path}/version-ten.sqlite';
+      final legacy = await databaseFactoryFfi.openDatabase(
+        oldPath,
+        options: OpenDatabaseOptions(
+          version: 10,
+          onCreate: (db, version) async {
+            await db.execute('''
+            CREATE TABLE dose_events (
+              id INTEGER PRIMARY KEY,
+              schedule_id INTEGER NOT NULL,
+              medication_id INTEGER NOT NULL,
+              scheduled_at TEXT NOT NULL,
+              status TEXT NOT NULL,
+              actual_taken_at TEXT,
+              notes TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            )
+          ''');
+            await db.insert('dose_events', {
+              'id': 42,
+              'schedule_id': 3,
+              'medication_id': 2,
+              'scheduled_at': '2026-01-05T08:30:00.000Z',
+              'status': 'taken',
+              'actual_taken_at': '2026-01-05T08:35:00.000Z',
+              'created_at': '2026-01-05T08:30:00.000Z',
+              'updated_at': '2026-01-05T08:35:00.000Z',
+            });
+          },
+        ),
+      );
+      await legacy.close();
+
+      final upgraded = await AppDatabase.open(
+        factory: databaseFactoryFfi,
+        databasePath: oldPath,
+      );
+      final db = await upgraded.database;
+      expect(await db.getVersion(), appDatabaseVersion);
+      expect((await db.query('dose_events')).single['id'], 42);
+      final audit = await db.query(
+        'dose_event_status_history',
+        where: 'dose_event_id = ?',
+        whereArgs: [42],
+      );
+      expect(audit.single['new_status'], 'taken');
+      expect(audit.single['source'], 'migration');
+      await upgraded.close();
+    },
+  );
 }
 
 Map<String, dynamic> _scheduleValues({

@@ -3,10 +3,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/gemini_config.dart';
 import '../../core/database/database_providers.dart';
+import '../home/data/dose_event_providers.dart';
 import '../knowledge/providers.dart';
+import '../medications/providers.dart';
+import '../profile/data/profile_repository.dart';
 import 'data/chat_models.dart';
 import 'data/chat_repository.dart';
 import 'data/gemini_chat_service.dart';
+import 'data/personal_context_consent.dart';
+import 'data/personal_context_service.dart';
 
 final geminiChatServiceProvider = Provider<GeminiChatService>((ref) {
   final dio = Dio(
@@ -31,6 +36,21 @@ final chatRepositoryProvider = Provider<ChatRepository>(
     knowledge: ref.watch(knowledgeRepositoryProvider),
   ),
 );
+
+final personalContextServiceProvider = Provider<PersonalContextService>((ref) {
+  final database = ref.watch(localDatabaseProvider.future);
+  return PersonalContextService(
+    profile: ProfileRepository(database),
+    medications: ref.watch(medicationRepositoryProvider),
+    schedules: ref.watch(scheduleRepositoryProvider),
+    doses: ref.watch(doseEventRepositoryProvider),
+  );
+});
+
+final personalContextConsentStoreProvider =
+    Provider<PersonalContextConsentStore>(
+      (ref) => const PersonalContextConsentStore(),
+    );
 
 final chatSessionsProvider = FutureProvider<List<ChatSessionSummary>>(
   (ref) => ref.watch(chatRepositoryProvider).sessions(),

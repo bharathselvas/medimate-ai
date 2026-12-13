@@ -33,3 +33,7 @@ backend/data/
 .vscode/
 **/.idea/
 **/.DS_Store
+
+# Build-time secrets for flutter --dart-define-from-file
+frontend/config/secrets.json
+watch/config/secrets.json

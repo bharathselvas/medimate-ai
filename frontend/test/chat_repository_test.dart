@@ -8,6 +8,7 @@ import 'package:medimate_ai/core/database/app_database.dart';
 import 'package:medimate_ai/features/assistant/data/chat_errors.dart';
 import 'package:medimate_ai/features/assistant/data/chat_repository.dart';
 import 'package:medimate_ai/features/assistant/data/gemini_chat_service.dart';
+import 'package:medimate_ai/features/assistant/data/personal_context.dart';
 import 'package:medimate_ai/features/knowledge/data/knowledge_repository.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -308,6 +309,100 @@ void main() {
       );
     },
   );
+
+  test('sends only selected personal context with explicit consent', () async {
+    final adapter = _ScriptedAdapter([
+      _success('Your current record says so.'),
+    ]);
+    final repository = _repository(database, adapter);
+    final session = await repository.createSession();
+    final snapshot = PersonalContextSnapshot(
+      shared: true,
+      sections: [
+        const PersonalContextSection(
+          kind: PersonalContextKind.medications,
+          status: PersonalContextStatus.available,
+          records: [
+            {'name': 'Recorded medicine', 'status': 'active'},
+          ],
+        ),
+        const PersonalContextSection(
+          kind: PersonalContextKind.allergies,
+          status: PersonalContextStatus.empty,
+        ),
+      ],
+    );
+
+    final turn = await repository.send(
+      session.id,
+      'What medicines am I taking?',
+      clientRequestId: '77777777-7777-4777-8777-777777777777',
+      personalContext: snapshot,
+      personalContextConsent: true,
+    );
+    final body = adapter.requests.single.data as Map<String, dynamic>;
+    final parts =
+        (((body['contents'] as List).last as Map)['parts'] as List<dynamic>);
+    final sentText = parts.map((part) => (part as Map)['text']).join('\n');
+    expect(sentText, contains('Recorded medicine'));
+    expect(sentText, contains('"status":"empty"'));
+    expect(sentText, isNot(contains('unrelated record')));
+    expect(turn.assistantMessage.metadata['personal_context_categories'], [
+      'medications',
+      'allergies',
+    ]);
+  });
+
+  test('revoked consent excludes prior context-backed chat turns', () async {
+    final adapter = _ScriptedAdapter([
+      _success('The local record lists Secret Medicine.'),
+      _success('Here is general information.'),
+    ]);
+    final repository = _repository(database, adapter);
+    final session = await repository.createSession();
+    final snapshot = PersonalContextSnapshot(
+      shared: true,
+      sections: [
+        const PersonalContextSection(
+          kind: PersonalContextKind.medications,
+          status: PersonalContextStatus.available,
+          records: [
+            {'name': 'Secret Medicine', 'status': 'active'},
+          ],
+        ),
+      ],
+    );
+    await repository.send(
+      session.id,
+      'What medicines am I taking?',
+      clientRequestId: '88888888-8888-4888-8888-888888888888',
+      personalContext: snapshot,
+      personalContextConsent: true,
+    );
+    await repository.send(
+      session.id,
+      'Tell me general information.',
+      clientRequestId: '99999999-9999-4999-8999-999999999999',
+      personalContextConsent: false,
+    );
+
+    final secondBody = adapter.requests.last.data as Map<String, dynamic>;
+    final sentText = (secondBody['contents'] as List)
+        .map(
+          (entry) =>
+              (((entry as Map)['parts'] as List).single as Map)['text']
+                  as String,
+        )
+        .join('\n');
+    expect(sentText, isNot(contains('Secret Medicine')));
+    expect(
+      (await repository.messages(session.id))
+          .where((message) => message.role == 'assistant')
+          .first
+          .metadata['personal_context_categories'],
+      ['medications'],
+    );
+  });
 
   test(
     'request id conflicts and stale pending requests recover as retryable',

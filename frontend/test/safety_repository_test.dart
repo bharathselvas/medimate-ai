@@ -7,6 +7,7 @@ import 'package:medimate_ai/features/medications/data/medication_management_mode
 import 'package:medimate_ai/features/medications/data/medication_related_repository.dart';
 import 'package:medimate_ai/features/medications/data/medication_repository.dart';
 import 'package:medimate_ai/features/safety/data/safety_repository.dart';
+import 'package:medimate_ai/features/profile/data/profile_repository.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 void main() {
@@ -63,7 +64,7 @@ void main() {
     final assessment = await SafetyRepository(Future.value(database))
         .assessment();
 
-    expect(assessment.assessmentStatus, 'partially_completed');
+    expect(assessment.assessmentStatus, 'partially_assessed');
     expect(assessment.duplicateFindings, hasLength(1));
     expect(assessment.duplicateFindings.single.ingredient.identifier, '161');
     expect(assessment.allergyFindings, hasLength(2));
@@ -101,8 +102,65 @@ void main() {
       expect(assessment.unresolvedMedicationIdentities, hasLength(1));
       expect(assessment.unresolvedMedicationIdentities.single.status, 'stale');
       expect(assessment.duplicateFindings, isEmpty);
-      expect(assessment.assessmentStatus, 'partially_completed');
+      expect(assessment.assessmentStatus, 'no_meaningful_assessment');
       expect(assessment.interactionStatus, 'unavailable');
+    },
+  );
+
+  test('date bounds are inclusive in the profile timezone', () async {
+    final profile = ProfileRepository(Future.value(database));
+    await profile.saveProfile(timezone: 'Asia/Tokyo');
+    await medicationRepository.create({
+      'medicine_name': 'Starts today locally',
+      'start_date': '2026-01-07',
+    });
+    await medicationRepository.create({
+      'medicine_name': 'Ends today locally',
+      'end_date': '2026-01-07',
+    });
+    await medicationRepository.create({
+      'medicine_name': 'Starts tomorrow',
+      'start_date': '2026-01-08',
+    });
+    await medicationRepository.create({
+      'medicine_name': 'Expired yesterday',
+      'end_date': '2026-01-06',
+    });
+
+    final assessment = await SafetyRepository(
+      Future.value(database),
+      clock: () => DateTime.utc(2026, 1, 6, 16),
+    ).assessment();
+
+    expect(assessment.activeMedicationCount, 2);
+    expect(assessment.assessmentStatus, 'no_meaningful_assessment');
+    expect(
+      assessment.unresolvedMedicationIdentities.map(
+        (item) => item.medication.name,
+      ),
+      ['Starts today locally', 'Ends today locally'],
+    );
+  });
+
+  test(
+    'no current active medicines has a distinct assessment status',
+    () async {
+      await medicationRepository.create({
+        'medicine_name': 'Future medicine',
+        'start_date': '2027-01-01',
+      });
+      await medicationRepository.create({
+        'medicine_name': 'Paused medicine',
+        'status': 'paused',
+      });
+
+      final assessment = await SafetyRepository(
+        Future.value(database),
+        clock: () => DateTime.utc(2026, 12, 8),
+      ).assessment();
+
+      expect(assessment.activeMedicationCount, 0);
+      expect(assessment.assessmentStatus, 'no_active_medications');
     },
   );
 }

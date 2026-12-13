@@ -41,7 +41,7 @@ void main() {
     await tester.tap(find.byKey(const Key('nav-Safety')));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('Interaction checking unavailable'),
+      find.text('Drug interactions'),
       350,
       scrollable: find
           .descendant(
@@ -50,7 +50,7 @@ void main() {
           )
           .first,
     );
-    expect(find.text('Interaction checking unavailable'), findsOneWidget);
+    expect(find.text('Drug interactions'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('nav-Profile')));
     await tester.pumpAndSettle();

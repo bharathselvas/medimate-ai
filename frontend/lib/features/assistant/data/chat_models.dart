@@ -78,6 +78,7 @@ class ChatGenerationResult {
     this.emergency = false,
     this.retrievalPerformed = false,
     this.sources = const [],
+    this.personalContextCategories = const [],
   });
 
   final String content;
@@ -85,4 +86,5 @@ class ChatGenerationResult {
   final bool emergency;
   final bool retrievalPerformed;
   final List<KnowledgeSource> sources;
+  final List<String> personalContextCategories;
 }

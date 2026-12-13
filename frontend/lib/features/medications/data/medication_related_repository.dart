@@ -152,6 +152,60 @@ class MedicationRelatedRepository {
     return result;
   }
 
+  /// Saves a candidate the user picked from an ambiguous RxNorm lookup.
+  ///
+  /// The product's ingredients are fetched from RxNorm so the safety checks
+  /// can compare it with other medicines and allergies.
+  Future<MedicationIdentityResult> selectCandidate(
+    int medicationId,
+    MedicationIdentity candidate,
+  ) async {
+    final medication = await MedicationRepository(_database).get(medicationId);
+    final version = candidate.providerVersion ?? await _providerVersion();
+    MedicationIdentity identity;
+    try {
+      identity = candidate.termType == 'IN'
+          ? candidate.copyWith(
+              providerVersion: version,
+              ingredients: [
+                MedicationIngredientIdentity(
+                  providerIdentifier: candidate.providerIdentifier,
+                  canonicalName: candidate.canonicalName,
+                  termType: 'IN',
+                ),
+              ],
+            )
+          : await _enrichProduct(candidate, version);
+    } on DioException {
+      return _unavailableResult(medication.name);
+    } on FormatException {
+      return _unavailableResult(medication.name);
+    }
+    final result = identity.ingredients.isEmpty
+        ? MedicationIdentityResult(
+            originalMedicineName: medication.name,
+            status: 'unresolved',
+            message:
+                'RxNorm did not return the ingredients for this product. '
+                'Try another match.',
+            candidates: [identity],
+            providerVersion: version,
+            reasonCode: 'provider_ingredient_mapping_missing',
+          )
+        : MedicationIdentityResult(
+            originalMedicineName: medication.name,
+            status: 'resolved',
+            identity: identity,
+            candidates: [identity],
+            providerVersion: version,
+            message:
+                'You chose this RxNorm match. This is terminology matching, '
+                'not an interaction or safety assessment.',
+          );
+    if (result.status == 'resolved') await saveResolution(medication, result);
+    return result;
+  }
+
   Future<void> saveResolution(
     Medication medication,
     MedicationIdentityResult result,

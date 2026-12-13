@@ -53,9 +53,14 @@ class _NotificationDoseScreenState
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text('Change dose to ${_capitalize(status)}?'),
+          title: Text(
+            status == event.status
+                ? 'Retry inventory update?'
+                : 'Change dose to ${_capitalize(status)}?',
+          ),
           content: const Text(
-            'This updates the dose and stock ledger. Dose history stays available.',
+            'The dose record reflects what you report. Inventory is updated '
+            'separately; dose history stays available.',
           ),
           actions: [
             TextButton(
@@ -84,7 +89,10 @@ class _NotificationDoseScreenState
           .read(reminderNotificationControllerProvider.notifier)
           .onLocalDataChanged();
       if (mounted) {
-        _showMessage('Dose updated to ${_capitalize(updated.status)}');
+        _showMessage(
+          updated.inventoryIssueMessage ??
+              'Dose updated to ${_capitalize(updated.status)}',
+        );
       }
     } on DoseEventRepositoryException catch (error) {
       if (mounted) _showMessage(error.message);
@@ -138,17 +146,36 @@ class _DoseDetails extends StatelessWidget {
                   '${event.timezone}',
                 ),
                 const SizedBox(height: 8),
-                Text('Current local status: ${_capitalize(event.status)}'),
+                Text(
+                  event.isOverdue && event.status == 'scheduled'
+                      ? 'Current local status: Overdue — not confirmed as taken or missed.'
+                      : 'Current local status: ${_capitalize(event.status)}',
+                ),
+                if (event.inventoryIssueMessage case final message?) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    message,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
         ),
         const SizedBox(height: 16),
         Text(
-          'Choose an action to update this dose record and its stock ledger.',
+          'An overdue dose remains unconfirmed until you record what happened. '
+          'Scheduled time alone does not mean a dose was taken.',
         ),
         const SizedBox(height: 20),
-        if (updating)
+        if (event.status == 'cancelled')
+          const Text(
+            'This dose was cancelled after its schedule changed. Historical '
+            'dose records are preserved.',
+          )
+        else if (updating)
           const Center(child: CircularProgressIndicator())
         else
           Wrap(
@@ -166,6 +193,12 @@ class _DoseDetails extends StatelessWidget {
                       ? null
                       : () => onChangeStatus(status),
                   child: Text(label),
+                ),
+              if (event.inventoryIssueCode != null && event.status == 'taken')
+                OutlinedButton(
+                  key: const Key('retry-dose-inventory-update'),
+                  onPressed: () => onChangeStatus('taken'),
+                  child: const Text('Retry stock update'),
                 ),
             ],
           ),

@@ -143,9 +143,9 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
     setState(() => _generating = true);
     try {
       final date = currentDateInTimezone(zone);
-      final count = await ref
+      final result = await ref
           .read(doseEventRepositoryProvider)
-          .generate(startDate: date, endDate: date);
+          .generateWithConflicts(startDate: date, endDate: date);
       if (!mounted) return;
       ref
         ..invalidate(todayDosesProvider)
@@ -154,9 +154,9 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen> {
           .read(reminderNotificationControllerProvider.notifier)
           .onLocalDataChanged();
       _showMessage(
-        count == 0
-            ? 'No new dose events. Existing events are unchanged.'
-            : '$count dose ${count == 1 ? 'event was' : 'events were'} created.',
+        '${result.createdCount == 0 ? 'No new dose events. Existing events are unchanged.' : '${result.createdCount} dose '
+                  '${result.createdCount == 1 ? 'event was' : 'events were'} created.'}'
+        '${result.conflicts.isEmpty ? '' : ' ${result.conflicts.length} occurrence(s) were skipped because the scheduled local time does not exist during a daylight-saving change; no time was shifted.'}',
       );
     } on DoseEventRepositoryException catch (error) {
       _showMessage(error.message);
@@ -193,6 +193,7 @@ class _DoseCounts extends StatelessWidget {
     final skipped = doses.where((dose) => dose.status == 'skipped').length;
     final missed = doses.where((dose) => dose.status == 'missed').length;
     final pending = doses.where((dose) => dose.status == 'scheduled').length;
+    final overdue = doses.where((dose) => dose.isOverdue).length;
     final resolved = taken + skipped + missed;
     final adherence = resolved == 0 ? null : taken / resolved * 100;
     return Card(
@@ -212,6 +213,7 @@ class _DoseCounts extends StatelessWidget {
               children: [
                 _CountLabel('Scheduled', doses.length),
                 _CountLabel('Pending', pending),
+                _CountLabel('Overdue · unconfirmed', overdue),
                 _CountLabel('Taken', taken),
                 _CountLabel('Skipped', skipped),
                 _CountLabel('Missed', missed),
@@ -258,12 +260,19 @@ class _DoseTile extends StatelessWidget {
         subtitle: Text(
           '${_formatTime(context, event.scheduledTime)} · '
           '${event.quantity} ${event.unit} · ${event.timezone}'
+          '${event.isOverdue ? '\nOverdue — record what happened' : ''}'
           '${actualTime == null ? '' : '\nTaken ${_formatDateTime(actualTime)} device time'}',
         ),
-        isThreeLine: actualTime != null,
+        isThreeLine: actualTime != null || event.isOverdue,
         trailing: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Chip(label: Text(_capitalize(event.status))),
+          child: Chip(
+            label: Text(
+              event.isOverdue && event.status == 'scheduled'
+                  ? 'Overdue'
+                  : _capitalize(event.status),
+            ),
+          ),
         ),
       ),
     );

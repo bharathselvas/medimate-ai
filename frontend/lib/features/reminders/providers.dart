@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/database/database_providers.dart';
 import '../home/data/dose_event_providers.dart';
+import '../home/data/dose_event_repository.dart';
 import '../medications/providers.dart';
 import '../profile/data/profile_repository.dart';
 import 'data/reminder_notifications.dart';
@@ -34,6 +37,7 @@ class ReminderNotificationState {
     this.showMedicationNames = false,
     this.permission = NotificationPermissionStatus.denied,
     this.syncStatus = ReminderSyncStatus.idle,
+    this.scheduleConflicts = const [],
     this.lastSynchronized,
     this.message,
   });
@@ -43,6 +47,7 @@ class ReminderNotificationState {
   final bool showMedicationNames;
   final NotificationPermissionStatus permission;
   final ReminderSyncStatus syncStatus;
+  final List<DoseScheduleConflict> scheduleConflicts;
   final DateTime? lastSynchronized;
   final String? message;
 
@@ -52,6 +57,7 @@ class ReminderNotificationState {
     bool? showMedicationNames,
     NotificationPermissionStatus? permission,
     ReminderSyncStatus? syncStatus,
+    List<DoseScheduleConflict>? scheduleConflicts,
     DateTime? lastSynchronized,
     String? message,
   }) => ReminderNotificationState(
@@ -60,6 +66,7 @@ class ReminderNotificationState {
     showMedicationNames: showMedicationNames ?? this.showMedicationNames,
     permission: permission ?? this.permission,
     syncStatus: syncStatus ?? this.syncStatus,
+    scheduleConflicts: scheduleConflicts ?? this.scheduleConflicts,
     lastSynchronized: lastSynchronized ?? this.lastSynchronized,
     message: message,
   );
@@ -70,6 +77,16 @@ class ReminderNotificationController
   bool _initializing = false;
   bool _syncing = false;
   bool _syncAgain = false;
+  Future<void> _initialSync = Future.value();
+
+  /// Completes when the synchronization started by [initialize] finishes.
+  Future<void> get initialSync => _initialSync;
+
+  void _update(
+    ReminderNotificationState Function(ReminderNotificationState) change,
+  ) {
+    if (ref.mounted) state = change(state);
+  }
 
   ReminderNotificationService get _service =>
       ref.read(reminderNotificationServiceProvider);
@@ -95,7 +112,8 @@ class ReminderNotificationController
             ? _permissionMessage(permission)
             : null,
       );
-      await synchronize();
+      _initialSync = synchronize();
+      unawaited(_initialSync);
       return payload;
     } catch (error) {
       state = state.copyWith(
@@ -174,47 +192,67 @@ class ReminderNotificationController
       return;
     }
     _syncing = true;
-    state = state.copyWith(
-      syncStatus: ReminderSyncStatus.syncing,
-      message: null,
+    _update(
+      (s) => s.copyWith(syncStatus: ReminderSyncStatus.syncing, message: null),
     );
     try {
+      final generation = await _service.generateDoseEvents();
+      _update((s) => s.copyWith(scheduleConflicts: generation.conflicts));
+      final conflictNotice = _conflictMessage(generation.conflicts);
       final permission = await _service.permissionStatus();
-      state = state.copyWith(permission: permission);
+      _update((s) => s.copyWith(permission: permission));
+      if (!ref.mounted) return;
       if (!state.enabled) {
-        await _service.synchronize();
-        state = state.copyWith(
-          syncStatus: ReminderSyncStatus.idle,
-          message: 'Enable reminders before synchronizing schedules.',
+        await _service.synchronizeNotifications();
+        _update(
+          (s) => s.copyWith(
+            syncStatus: ReminderSyncStatus.idle,
+            message: _withConflict(
+              'Local dose schedule is current. Android reminders are disabled.',
+              conflictNotice,
+            ),
+          ),
         );
         return;
       }
       if (permission != NotificationPermissionStatus.granted) {
-        state = state.copyWith(
-          syncStatus: ReminderSyncStatus.failed,
-          message: _permissionMessage(permission),
+        _update(
+          (s) => s.copyWith(
+            syncStatus: ReminderSyncStatus.failed,
+            message: _withConflict(
+              _permissionMessage(permission),
+              conflictNotice,
+            ),
+          ),
         );
         return;
       }
-      final result = await _service.synchronize();
-      state = state.copyWith(
-        syncStatus: ReminderSyncStatus.synced,
-        lastSynchronized: DateTime.now(),
-        message: result.deferredCount == 0
-            ? '${result.pendingCount} upcoming local reminders synchronized. '
-                  'Android may delay inexact alarms.'
-            : '${result.pendingCount} local reminders are pending; '
-                  '${result.deferredCount} more are deferred to stay within '
-                  'Android scheduling limits.',
+      final result = await _service.synchronizeNotifications();
+      _update(
+        (s) => s.copyWith(
+          syncStatus: ReminderSyncStatus.synced,
+          lastSynchronized: DateTime.now(),
+          message: _withConflict(
+            result.deferredCount == 0
+                ? '${result.pendingCount} upcoming local reminders synchronized. '
+                      'Android may delay inexact alarms.'
+                : '${result.pendingCount} local reminders are pending; '
+                      '${result.deferredCount} more are deferred to stay within '
+                      'Android scheduling limits.',
+            conflictNotice,
+          ),
+        ),
       );
     } catch (error) {
-      state = state.copyWith(
-        syncStatus: ReminderSyncStatus.failed,
-        message: _errorMessage(error),
+      _update(
+        (s) => s.copyWith(
+          syncStatus: ReminderSyncStatus.failed,
+          message: _errorMessage(error),
+        ),
       );
     } finally {
       _syncing = false;
-      if (_syncAgain) {
+      if (_syncAgain && ref.mounted) {
         _syncAgain = false;
         await synchronize();
       }
@@ -222,21 +260,12 @@ class ReminderNotificationController
   }
 
   Future<void> onLocalDataChanged() async {
-    if (state.enabled) await synchronize();
+    await synchronize();
   }
 
   Future<void> refreshAfterResume() async {
     try {
-      final permission = await _service.permissionStatus();
-      state = state.copyWith(permission: permission);
-      if (state.enabled && permission == NotificationPermissionStatus.granted) {
-        await synchronize();
-      } else if (state.enabled) {
-        state = state.copyWith(
-          syncStatus: ReminderSyncStatus.failed,
-          message: _permissionMessage(permission),
-        );
-      }
+      await synchronize();
     } catch (error) {
       state = state.copyWith(
         syncStatus: ReminderSyncStatus.failed,
@@ -270,4 +299,15 @@ class ReminderNotificationController
 
   String _errorMessage(Object error) =>
       error.toString().replaceFirst('Exception: ', '');
+
+  String? _conflictMessage(List<DoseScheduleConflict> conflicts) {
+    if (conflicts.isEmpty) return null;
+    return '${conflicts.length} scheduled dose occurrence(s) were not '
+        'generated because the selected local time does not exist during a '
+        'daylight-saving change. No time was shifted; edit the affected '
+        'schedule to choose a valid time.';
+  }
+
+  String _withConflict(String message, String? conflictNotice) =>
+      conflictNotice == null ? message : '$message $conflictNotice';
 }

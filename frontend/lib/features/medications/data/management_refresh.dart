@@ -4,13 +4,18 @@ import '../../home/providers.dart';
 import '../../safety/providers.dart';
 import '../providers.dart';
 
-void refreshLocalMedicationViews(WidgetRef ref, {int? medicationId}) {
+void refreshLocalMedicationViews(
+  WidgetRef ref, {
+  int? medicationId,
+  bool refreshSafety = false,
+}) {
   ref
     ..invalidate(medicationsProvider)
     ..invalidate(lowStockProvider)
     ..invalidate(homeOverviewProvider)
     ..invalidate(todayDosesProvider)
     ..invalidate(doseHistoryProvider);
+  if (refreshSafety) ref.invalidate(safetyAssessmentProvider);
   if (medicationId != null) {
     ref
       ..invalidate(medicationProvider(medicationId))
@@ -19,15 +24,9 @@ void refreshLocalMedicationViews(WidgetRef ref, {int? medicationId}) {
 }
 
 void refreshMedicationViews(WidgetRef ref, {int? medicationId}) {
-  ref
-    ..invalidate(medicationsProvider)
-    ..invalidate(lowStockProvider)
-    ..invalidate(homeOverviewProvider)
-    ..invalidate(todayDosesProvider)
-    ..invalidate(safetyAssessmentProvider);
-  if (medicationId != null) {
-    ref
-      ..invalidate(medicationProvider(medicationId))
-      ..invalidate(medicationDetailsProvider(medicationId));
-  }
+  refreshLocalMedicationViews(
+    ref,
+    medicationId: medicationId,
+    refreshSafety: true,
+  );
 }

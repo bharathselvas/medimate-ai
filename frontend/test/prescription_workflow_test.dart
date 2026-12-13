@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:medimate_ai/core/database/app_database.dart';
 import 'package:medimate_ai/features/medications/data/medication_repository.dart';
@@ -60,6 +61,47 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Camera access was denied'), findsOneWidget);
+    expect(adapter.requestCount, 0);
+    dio.close(force: true);
+  });
+
+  testWidgets('prescription OCR requires affirmative upload consent', (
+    tester,
+  ) async {
+    final picker = _FakeImagePicker(
+      PrescriptionImageFile(
+        name: 'prescription.png',
+        file: XFile.fromData(_pngBytes(), name: 'prescription.png'),
+      ),
+    );
+    final adapter = _NoRequestAdapter();
+    final dio = Dio(BaseOptions(baseUrl: 'https://fixture.test'))
+      ..httpClientAdapter = adapter;
+    await tester.pumpWidget(_scanApp(repository, picker, dio));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('prescription-gallery')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('prescription-gallery')));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('prescription-save')),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const Key('prescription-save')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Send prescription image to Gemini?'), findsOneWidget);
+    expect(
+      find.textContaining('may contain your name and health information'),
+      findsOneWidget,
+    );
+    expect(adapter.requestCount, 0);
+
+    await tester.tap(find.text('Keep it on this device'));
+    await tester.pumpAndSettle();
+
+    expect(await tester.runAsync(() => repository.list()), isEmpty);
     expect(adapter.requestCount, 0);
     dio.close(force: true);
   });
@@ -621,6 +663,13 @@ Widget _scanApp(
     overrides: [
       prescriptionRepositoryProvider.overrideWithValue(repository),
       prescriptionImagePickerProvider.overrideWithValue(picker),
+      prescriptionOcrServiceProvider.overrideWithValue(
+        PrescriptionOcrService(
+          dio: dio,
+          apiKey: 'test-key-not-a-real-secret',
+          model: 'gemini-test',
+        ),
+      ),
     ],
     child: MaterialApp.router(routerConfig: router),
   );

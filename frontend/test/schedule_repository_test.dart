@@ -46,7 +46,11 @@ void main() {
       final indexes = await db.rawQuery(
         "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'ix_%' AND name LIKE '%dose_events%'",
       );
-      expect(indexes, hasLength(2));
+      expect(indexes.map((row) => row['name']), {
+        'ix_dose_events_medication_scheduled',
+        'ix_dose_events_status_scheduled',
+        'ix_dose_events_cancelled_scheduled',
+      });
       expect(
         (await db.rawQuery('PRAGMA foreign_keys')).single['foreign_keys'],
         1,

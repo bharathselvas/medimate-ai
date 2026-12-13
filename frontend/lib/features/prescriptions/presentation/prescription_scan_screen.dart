@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../data/prescription_image_picker.dart';
 import '../data/prescription_image_preparer.dart';
 import '../data/prescription_errors.dart';
+import 'prescription_ocr_consent.dart';
 import '../providers.dart';
 
 class PrescriptionScanScreen extends ConsumerStatefulWidget {
@@ -76,6 +77,7 @@ class _PrescriptionScanScreenState
     final file = _selectedFile;
     final bytes = _imageBytes;
     if (_busy || file == null || bytes == null) return;
+    if (!await confirmPrescriptionImageSharing(context) || !mounted) return;
     final repository = ref.read(prescriptionRepositoryProvider);
     final ocrService = ref.read(prescriptionOcrServiceProvider);
     var prescriptionId = _prescriptionId;

@@ -505,6 +505,15 @@ class _MemoryDoseEventRepository implements DoseEventRepository {
   }
 
   @override
+  Future<DoseGenerationResult> generateWithConflicts({
+    required DateTime startDate,
+    required DateTime endDate,
+  }) async => DoseGenerationResult(
+    createdCount: await generate(startDate: startDate, endDate: endDate),
+    conflicts: const [],
+  );
+
+  @override
   Future<List<DoseEvent>> today() async => List.of(items);
 
   @override
@@ -527,6 +536,9 @@ class _MemoryDoseEventRepository implements DoseEventRepository {
     DateTime? endDate,
     String? status,
   }) async => List.of(items);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _MemoryStockRepository extends StockRepository {

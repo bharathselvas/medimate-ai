@@ -8,6 +8,7 @@ import '../../knowledge/data/knowledge_repository.dart';
 import 'chat_errors.dart';
 import 'chat_models.dart';
 import 'gemini_chat_service.dart';
+import 'personal_context.dart';
 
 const _maxHistoryMessages = 20;
 const _maxHistoryCharacters = 12000;
@@ -119,6 +120,8 @@ class ChatRepository {
     int sessionId,
     String content, {
     String? clientRequestId,
+    PersonalContextSnapshot? personalContext,
+    bool personalContextConsent = false,
   }) async {
     final normalizedContent = content.trim();
     if (normalizedContent.isEmpty || normalizedContent.length > 4000) {
@@ -130,8 +133,13 @@ class ChatRepository {
     final requestId = clientRequestId ?? _newRequestId();
     final database = await _database;
     final begin = await database.transaction(
-      (transaction) =>
-          _beginMessage(transaction, sessionId, normalizedContent, requestId),
+      (transaction) => _beginMessage(
+        transaction,
+        sessionId,
+        normalizedContent,
+        requestId,
+        includePersonalContextHistory: personalContextConsent,
+      ),
     );
     if (begin.completedTurn case final completed?) return completed;
 
@@ -145,6 +153,7 @@ class ChatRepository {
         history: begin.history,
         retrievalPerformed: retrieval.performed,
         sources: retrieval.sources,
+        personalContext: personalContext,
       );
     } on Exception {
       await _markFailed(begin.userMessageId);
@@ -157,8 +166,9 @@ class ChatRepository {
     Transaction transaction,
     int sessionId,
     String content,
-    String requestId,
-  ) async {
+    String requestId, {
+    required bool includePersonalContextHistory,
+  }) async {
     await _sessionInTransaction(transaction, sessionId);
     final existing = await transaction.query(
       'chat_messages',
@@ -216,18 +226,25 @@ class ChatRepository {
     );
     return _BeginMessage(
       userMessageId: userMessageId,
-      history: await _history(transaction, sessionId, userMessageId),
+      history: await _history(
+        transaction,
+        sessionId,
+        userMessageId,
+        includePersonalContext: includePersonalContextHistory,
+      ),
     );
   }
 
   Future<List<ChatHistoryMessage>> _history(
     Transaction transaction,
     int sessionId,
-    int beforeMessageId,
-  ) async {
+    int beforeMessageId, {
+    required bool includePersonalContext,
+  }) async {
     final rows = await transaction.rawQuery(
       '''
-      SELECT role, content FROM chat_messages
+      SELECT id, role, content, reply_to_message_id, metadata_json
+      FROM chat_messages
       WHERE session_id = ? AND id < ? AND (
         role = 'assistant' OR
         (role = 'user' AND processing_status = 'completed')
@@ -235,11 +252,27 @@ class ChatRepository {
       ORDER BY id DESC
       LIMIT ?
       ''',
-      [sessionId, beforeMessageId, _maxHistoryMessages],
+      [sessionId, beforeMessageId, _maxHistoryMessages * 2],
     );
+    final contextMessageIds = <int>{};
+    if (!includePersonalContext) {
+      for (final row in rows) {
+        if (row['role'] != 'assistant' ||
+            !_metadataContainsPersonalContext(
+              row['metadata_json']! as String,
+            )) {
+          continue;
+        }
+        contextMessageIds.add(row['id']! as int);
+        final replyId = row['reply_to_message_id'];
+        if (replyId is int) contextMessageIds.add(replyId);
+      }
+    }
     var remaining = _maxHistoryCharacters;
     final history = <ChatHistoryMessage>[];
     for (final row in rows) {
+      if (contextMessageIds.contains(row['id']! as int)) continue;
+      if (history.length >= _maxHistoryMessages) break;
       if (remaining <= 0) {
         break;
       }
@@ -288,6 +321,7 @@ class ChatRepository {
           'rag_performed': generated.retrievalPerformed,
           'knowledge_base_used': generated.sources.isNotEmpty,
           'knowledge_found': generated.sources.isNotEmpty,
+          'personal_context_categories': generated.personalContextCategories,
           'sources': generated.sources
               .map((source) => source.toJson())
               .toList(),
@@ -387,6 +421,7 @@ class ChatRepository {
         'Saved conversation metadata is unreadable.',
       );
     }
+
     return ChatMessage(
       id: row['id']! as int,
       sessionId: row['session_id']! as int,
@@ -398,6 +433,17 @@ class ChatRepository {
       safetyNotice: row['safety_notice'] as String?,
       metadata: Map<String, Object?>.from(rawMetadata),
     );
+  }
+
+  static bool _metadataContainsPersonalContext(String rawMetadata) {
+    try {
+      final metadata = jsonDecode(rawMetadata);
+      if (metadata is! Map) return true;
+      final categories = metadata['personal_context_categories'];
+      return categories is List && categories.isNotEmpty;
+    } on FormatException {
+      return true;
+    }
   }
 
   static String _normalizeTitle(String title) {

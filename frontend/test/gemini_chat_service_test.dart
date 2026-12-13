@@ -33,7 +33,8 @@ void main() {
       final request = adapter.requests.single;
       expect(request.uri.host, 'generativelanguage.googleapis.com');
       expect(request.uri.path, contains('/models/gemini-test:generateContent'));
-      expect(request.queryParameters['key'], apiKey);
+      expect(request.queryParameters, isNot(contains('key')));
+      expect(request.headers['x-goog-api-key'], apiKey);
       final body = request.data as Map<String, dynamic>;
       expect(body.containsKey('systemInstruction'), isTrue);
       final system =

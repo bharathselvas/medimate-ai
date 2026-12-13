@@ -9,64 +9,63 @@ import 'package:medimate_ai/features/safety/presentation/safety_screen.dart';
 import 'package:medimate_ai/features/safety/providers.dart';
 
 void main() {
-  testWidgets(
-    'dashboard displays the returned status, local timestamp, and counts',
-    (tester) async {
-      await _mount(tester, _assessment());
-
-      expect(find.text('partially_completed'), findsOneWidget);
-      expect(
-        find.text(
-          'Last assessed: ${_timestampText(DateTime.utc(2026, 12, 8, 3))}',
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('2 active medicines assessed'), findsOneWidget);
-      expect(find.text('Findings'), findsOneWidget);
-      expect(find.text('Unresolved records'), findsOneWidget);
-      expect(find.text('Checks reported'), findsOneWidget);
-      expect(find.text('Checks unavailable'), findsOneWidget);
-    },
-  );
-
-  testWidgets('duplicate and allergy findings preserve source details', (
+  testWidgets('summary shows what needs review and when it was checked', (
     tester,
   ) async {
     await _mount(tester, _assessment());
-    await _scrollTo(tester, find.text('duplicate_active_ingredient'));
 
-    expect(find.text('duplicate_active_ingredient'), findsOneWidget);
-    expect(find.text('Acetaminophen'), findsOneWidget);
-    expect(find.text('Backend duplicate note.'), findsOneWidget);
-    expect(find.text('Provider identifier: 161'), findsWidgets);
-    expect(find.textContaining('RxNorm version 1'), findsOneWidget);
-
-    await _scrollTo(tester, find.text('verified_ingredient_allergy_match'));
-    expect(find.text('verified_ingredient_allergy_match'), findsOneWidget);
-    expect(find.text('Recorded reaction: rash'), findsOneWidget);
-    expect(find.text('Backend allergy note.'), findsOneWidget);
+    expect(find.text('2 things to review'), findsOneWidget);
+    final assessedAt = tester.widget<Text>(
+      find.byKey(const Key('safety-assessed-at')),
+    );
+    expect(assessedAt.data, contains('2 active medicines'));
+    expect(assessedAt.data, contains('Updated'));
+    // Internal check codes are never shown to the user.
+    expect(find.textContaining('_detection'), findsNothing);
+    expect(find.textContaining('_check'), findsNothing);
   });
 
-  testWidgets(
-    'unresolved records and unavailable interaction checking are clear',
-    (tester) async {
-      await _mount(tester, _assessment());
-      await _scrollTo(tester, find.text('Interaction checking unavailable'));
-      expect(
-        find.textContaining(
-          'An empty list does not mean there are no interactions.',
-        ),
-        findsOneWidget,
-      );
-      expect(find.text('No verified interaction dataset'), findsOneWidget);
+  testWidgets('findings are explained in plain language with sources', (
+    tester,
+  ) async {
+    await _mount(tester, _assessment());
 
-      await _scrollTo(tester, find.text('Brand unknown'));
+    expect(find.text('Possible allergy: Acetaminophen'), findsOneWidget);
+    expect(find.textContaining('(reaction: rash)'), findsOneWidget);
+    final source = find.text('Where this comes from').first;
+    await tester.ensureVisible(source);
+    await tester.pumpAndSettle();
+    await tester.tap(source);
+    await tester.pumpAndSettle();
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is SelectableText && widget.data == 'Backend allergy note.',
+      ),
+      findsOneWidget,
+    );
+    await _scrollTo(tester, find.text('Same ingredient twice: Acetaminophen'));
+    expect(
+      find.textContaining('These 2 medicines all contain'),
+      findsOneWidget,
+    );
+  });
 
-      expect(find.text('Brand unknown'), findsOneWidget);
-      expect(find.textContaining('Status: ambiguous'), findsOneWidget);
-      expect(find.text('Unresolved allergy'), findsOneWidget);
-    },
-  );
+  testWidgets('unmatched medicines and unavailable interactions are clear', (
+    tester,
+  ) async {
+    await _mount(tester, _assessment());
+    await _scrollTo(tester, find.text('Needs your help'));
+    await _scrollTo(tester, find.text('Brand unknown'));
+    expect(find.text('Match'), findsOneWidget);
+
+    await _scrollTo(tester, find.text('Drug interactions'));
+    expect(find.text('Not available'), findsOneWidget);
+    expect(
+      find.textContaining('Ask your pharmacist whether your medicines'),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('no findings do not produce an all-safe or no-risk claim', (
     tester,
@@ -89,17 +88,33 @@ void main() {
         ],
       ),
     );
-    await _scrollTo(
-      tester,
-      find.textContaining('No findings returned. Some checks may be partial'),
-    );
 
+    expect(find.text('Nothing flagged in your records'), findsOneWidget);
     expect(
-      find.textContaining('No findings returned. Some checks may be partial'),
+      find.textContaining('Drug interactions are not covered'),
       findsOneWidget,
     );
     expect(find.text('All Safe'), findsNothing);
-    expect(find.textContaining('Not medical clearance'), findsWidgets);
+    await _scrollTo(tester, find.textContaining('not medical advice'));
+  });
+
+  testWidgets('partly matched medicines are not shown as all clear', (
+    tester,
+  ) async {
+    await _mount(
+      tester,
+      _assessment(duplicateFindings: const [], allergyFindings: const []),
+    );
+
+    expect(find.text('1 of 2 medicines checked'), findsOneWidget);
+    expect(find.text('Nothing flagged in your records'), findsNothing);
+  });
+
+  testWidgets('empty state invites the user to add a medicine', (tester) async {
+    await _mount(tester, _assessment(activeMedicationCount: 0));
+
+    expect(find.text('No medicines to check yet'), findsOneWidget);
+    expect(find.text('Add a medicine'), findsOneWidget);
   });
 
   testWidgets('loading and retry states replace stale assessment data', (
@@ -124,19 +139,19 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      find.text('Could not review local medicine records.'),
+      find.text('We couldn’t check your medicines right now.'),
       findsOneWidget,
     );
     expect(find.text('Try again'), findsOneWidget);
 
     await tester.tap(find.text('Try again'));
     await tester.pump();
-    expect(find.text('Reviewing local medicine records'), findsOneWidget);
-    expect(find.text('partially_completed'), findsNothing);
+    expect(find.text('Checking your medicines…'), findsOneWidget);
+    expect(find.text('2 things to review'), findsNothing);
 
     pending.complete(_assessment());
     await tester.pumpAndSettle();
-    expect(find.text('partially_completed'), findsOneWidget);
+    expect(find.text('2 things to review'), findsOneWidget);
   });
 
   testWidgets('pull-to-refresh refreshes the local assessment', (tester) async {
@@ -178,7 +193,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('partially_completed'), findsOneWidget);
+      expect(find.text('2 things to review'), findsOneWidget);
 
       await tester.drag(
         find
@@ -193,15 +208,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(calls, 2);
-      expect(
-        find.text('Updating local review; previous data is hidden'),
-        findsOneWidget,
-      );
-      expect(find.text('partially_completed'), findsNothing);
+      expect(find.text('Checking your medicines…'), findsOneWidget);
+      expect(find.text('2 things to review'), findsNothing);
 
       nextAssessment.complete(_assessment());
       await tester.pumpAndSettle();
-      expect(find.text('partially_completed'), findsOneWidget);
+      expect(find.text('2 things to review'), findsOneWidget);
     },
   );
 }
@@ -251,11 +263,12 @@ SafetyAssessment _assessment({
       message: 'No interaction provider is configured.',
     ),
   ],
+  int activeMedicationCount = 2,
 }) => SafetyAssessment(
   assessmentTimestamp: DateTime.utc(2026, 12, 8, 3),
-  assessmentStatus: 'partially_completed',
+  assessmentStatus: 'partially_assessed',
   message: 'This assessment is not a safety clearance.',
-  activeMedicationCount: 2,
+  activeMedicationCount: activeMedicationCount,
   duplicateFindings:
       duplicateFindings ??
       const [
@@ -343,15 +356,6 @@ SafetyAssessment _assessment({
   checkResults: checkResults,
 );
 
-String _timestampText(DateTime timestamp) {
-  final local = timestamp.toLocal();
-  final month = local.month.toString().padLeft(2, '0');
-  final day = local.day.toString().padLeft(2, '0');
-  final hour = local.hour.toString().padLeft(2, '0');
-  final minute = local.minute.toString().padLeft(2, '0');
-  return '${local.year}-$month-$day $hour:$minute (local time)';
-}
-
 Future<void> _scrollTo(WidgetTester tester, Finder target) async {
   final list = find.descendant(
     of: find.byType(SafetyScreen),
@@ -361,7 +365,7 @@ Future<void> _scrollTo(WidgetTester tester, Finder target) async {
     await tester.drag(list.first, const Offset(0, -350));
     await tester.pumpAndSettle();
   }
-  expect(target, findsOneWidget);
-  await tester.ensureVisible(target);
+  expect(target, findsWidgets);
+  await tester.ensureVisible(target.first);
   await tester.pumpAndSettle();
 }
