@@ -215,7 +215,7 @@ class AppNavigationShell extends StatelessWidget {
   final StatefulNavigationShell navigationShell;
 
   static const _destinations = [
-    _NavigationDestination('Home', Icons.today_outlined, Icons.today),
+    _NavigationDestination('Today', Icons.today_outlined, Icons.today),
     _NavigationDestination(
       'My Medicines',
       Icons.medication_outlined,

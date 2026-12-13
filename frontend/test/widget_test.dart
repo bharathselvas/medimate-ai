@@ -56,7 +56,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No personal profile yet'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('nav-Home')));
+    await tester.tap(find.byKey(const Key('nav-Today')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Good '), findsOneWidget);
     _resetSize(tester);

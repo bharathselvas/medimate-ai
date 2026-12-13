@@ -389,14 +389,17 @@ class _DoseTile extends StatelessWidget {
       ),
       subtitle: Text(
         '${dose.quantity} ${dose.unit}'
-        '${actualTime == null ? '' : ' · Taken at ${_clockTime(context, actualTime)}'}',
+        '${actualTime == null ? '' : '\nTaken at ${_clockTime(context, actualTime)}'}',
         style: theme.textTheme.titleMedium,
       ),
-      trailing: StatusPill(
-        label: _statusLabel(dose.status),
-        icon: _statusIcon(dose.status),
-        color: _statusColor(context, dose.status),
-      ),
+      // A pending dose needs no label; the clock icon says enough.
+      trailing: dose.status == 'scheduled'
+          ? null
+          : StatusPill(
+              label: _statusLabel(dose.status),
+              icon: _statusIcon(dose.status),
+              color: _statusColor(context, dose.status),
+            ),
     );
   }
 }

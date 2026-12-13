@@ -150,7 +150,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Ask a health question'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('nav-Home')));
+    await tester.tap(find.byKey(const Key('nav-Today')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('home-view-reminders')));
     await tester.pumpAndSettle();

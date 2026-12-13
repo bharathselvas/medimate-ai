@@ -25,6 +25,7 @@ abstract final class AppTheme {
         elevation: 0,
         centerTitle: false,
         titleTextStyle: TextStyle(
+          fontFamily: 'Roboto',
           color: ink,
           fontSize: 20,
           fontWeight: FontWeight.w700,
