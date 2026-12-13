@@ -1,8 +1,8 @@
-"""Phone and smartwatch notification delivery (Web Push VAPID + ntfy relay).
+"""Reminder notification delivery (Web Push VAPID + ntfy relay).
 
 All user queries, subscriptions, preferences, and delivery records are strictly
 scoped to the authenticated owner. Signed notification action tokens authorize
-single-dose Taken/Skip updates directly from lock-screen and watch buttons.
+single-dose Taken/Skip updates directly from notification buttons.
 """
 from __future__ import annotations
 
@@ -158,7 +158,7 @@ def _vapid_instance(m: Any):
 
 
 def create_dose_action_token(m: Any, user_id: int, dose_id: int, action: str, expires_at: datetime | None = None) -> str:
-    """Sign a single-dose Taken/Skip action token for lock-screen and watch buttons."""
+    """Sign a single-dose Taken/Skip action token for notification buttons."""
     exp = int((expires_at or (m.NOW() + timedelta(hours=48))).timestamp())
     body = m.b64(
         json.dumps(
@@ -612,7 +612,7 @@ def send_test_notification(m: Any, s: Any, user: Any) -> dict[str, Any]:
         "dedupe_key": f"test:{user.id}:{uuid.uuid4().hex}",
         "tag": "medimate-test",
         "title": "MediMate test alert",
-        "body": f"Phone and smartwatch alerts are working ({local_now.strftime('%H:%M')}).",
+        "body": f"Reminders are working ({local_now.strftime('%H:%M')}).",
         "url": "/schedule",
         "tags": "white_check_mark,pill",
         "priority": 3,

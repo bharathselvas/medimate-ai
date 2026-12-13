@@ -90,14 +90,14 @@ test("medicine schedule and stock remain connected", async ({ page }) => {
     page.getByRole("button", { name: "Taken", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Taken", exact: true }).click();
-  await expect(page.locator(".timeline .badge")).toHaveText("Taken");
+  await expect(page.locator(".timeline button.selected")).toHaveText("Taken");
   await page.getByRole("link", { name: "Stock", exact: true }).click();
   await expect(page.locator(".stock-number")).toContainText("4");
   await page
     .getByRole("link", { name: "Dashboard", exact: true })
     .click();
   await page.getByRole("button", { name: "Skip", exact: true }).click();
-  await expect(page.locator(".timeline .badge")).toHaveText("Skipped");
+  await expect(page.locator(".timeline button.selected")).toHaveText("Skip");
   await page.getByRole("link", { name: "Stock", exact: true }).click();
   await expect(page.locator(".stock-number")).toContainText("5");
 
@@ -120,7 +120,7 @@ test("medicine schedule and stock remain connected", async ({ page }) => {
   await page.getByRole("button", { name: "Discontinue", exact: true }).click();
   await expect(medCard.getByText("discontinued", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Dashboard", exact: true }).click();
-  await expect(page.locator(".timeline")).toContainText("Skipped");
+  await expect(page.locator(".timeline button.selected")).toHaveText("Skip");
   await expect(page.locator(".timeline .dose-row")).toHaveCount(1);
   await expect(savedSchedule).toContainText("Medicine paused");
 });

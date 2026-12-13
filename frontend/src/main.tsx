@@ -27,7 +27,6 @@ import {
   Check,
   ClipboardPlus,
   FileScan,
-  HeartPulse,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -59,9 +58,9 @@ function urlBase64ToUint8Array(base64String: string) {
 }
 function detectDeviceLabel() {
   const ua = navigator.userAgent || "";
-  if (/iPhone|iPod/i.test(ua)) return "iPhone / Apple Watch";
+  if (/iPhone|iPod/i.test(ua)) return "iPhone";
   if (/iPad/i.test(ua)) return "iPad";
-  if (/Android/i.test(ua)) return "Android Phone / Watch";
+  if (/Android/i.test(ua)) return "Android phone";
   if (/Mac/i.test(ua)) return "Mac Browser";
   if (/Windows/i.test(ua)) return "Windows Browser";
   return "Web Browser";
@@ -84,8 +83,6 @@ function syncAppBadge(count: number) {
     void (count > 0 ? nav.setAppBadge(count) : nav.clearAppBadge?.()).catch(() => undefined);
   }
 }
-const androidBridge = () => (typeof window !== "undefined" ? (window as Any).MediMateAndroid : undefined);
-const isAndroidWebView = () => Boolean(androidBridge());
 let deferredInstallPrompt: Any | null = null;
 const installListeners = new Set<() => void>();
 if (typeof window !== "undefined") {
@@ -217,12 +214,9 @@ function Auth() {
         method: "POST",
         body: JSON.stringify(form),
       }),
-    onSuccess: (data) => {
+    onSuccess: () => {
       client.clear();
       localStorage.setItem("medimate_session", "1");
-      if (isAndroidWebView()) {
-        androidBridge()?.syncAuth?.(data?.token || "", API || window.location.origin);
-      }
       nav("/");
     },
     onError: (e) => show(e.message),
@@ -231,7 +225,7 @@ function Auth() {
     <main className="auth">
       <section className="auth-brand">
         <div className="brand-mark">
-          <HeartPulse />
+          <img src="/logo.svg" alt="" />
         </div>
         <p className="eyebrow">MEDICATION MANAGEMENT, MADE CLEAR</p>
         <h1>Care, organised.</h1>
@@ -253,7 +247,7 @@ function Auth() {
       </section>
       <section className="auth-card">
         <div className="brand small">
-          <HeartPulse /> MediMate <span>AI</span>
+          <img className="logo" src="/logo.svg" alt="" /> MediMate <span>AI</span>
         </div>
         <h2>
           {mode === "login" ? "Welcome back" : "Create your private workspace"}
@@ -372,40 +366,19 @@ function Shell() {
     enabled: Boolean(me.data),
   });
   useEffect(() => {
-    if ("serviceWorker" in navigator && !isAndroidWebView()) {
+    if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => undefined);
     }
-    const refreshFromNative = () => {
-      void client.invalidateQueries();
-    };
-    window.addEventListener("medimate-dose-updated", refreshFromNative);
+    // The service worker announces doses confirmed from a notification.
     let channel: BroadcastChannel | null = null;
     if (typeof BroadcastChannel !== "undefined") {
       channel = new BroadcastChannel("medimate-notifications");
-      channel.onmessage = refreshFromNative;
+      channel.onmessage = () => void client.invalidateQueries();
     }
-    return () => {
-      window.removeEventListener("medimate-dose-updated", refreshFromNative);
-      channel?.close();
-    };
+    return () => channel?.close();
   }, []);
   useEffect(() => {
-    if (!me.data || !isAndroidWebView()) return;
-    void api("/api/auth/mobile-session", { method: "POST" })
-      .then((res) => {
-        androidBridge()?.syncAuth?.(res?.token || "", API || window.location.origin);
-      })
-      .catch(() => undefined);
-  }, [me.data?.id]);
-  useEffect(() => {
     if (!me.data || !dashSnap.data?.events || !prefsSnap.data) return;
-    if (isAndroidWebView()) {
-      androidBridge()?.syncSnapshot?.(
-        JSON.stringify(prefsSnap.data),
-        JSON.stringify(dashSnap.data.events),
-      );
-      return;
-    }
     const prefs = prefsSnap.data;
     if (!prefs.enabled || !prefs.due_reminders || typeof Notification === "undefined" || Notification.permission !== "granted") {
       return;
@@ -475,7 +448,7 @@ function Shell() {
       {open && <div className="aside-backdrop" onClick={() => setOpen(false)} aria-hidden="true" />}
       <aside className={open ? "open" : ""}>
         <div className="brand">
-          <HeartPulse /> MediMate <span>AI</span>
+          <img className="logo" src="/logo.svg" alt="" /> MediMate <span>AI</span>
           <button className="close" onClick={() => setOpen(false)}>
             <X />
           </button>
@@ -505,7 +478,6 @@ function Shell() {
             title="Sign out"
             onClick={async () => {
               await api("/api/auth/logout", { method: "POST" });
-              androidBridge()?.clearAuth?.();
               client.clear();
               localStorage.removeItem("medimate_session");
               nav("/login");
@@ -521,7 +493,7 @@ function Shell() {
             <Menu />
           </button>
           <div className="brand small">
-            <HeartPulse /> MediMate <span>AI</span>
+            <img className="logo" src="/logo.svg" alt="" /> MediMate <span>AI</span>
           </div>
         </div>
         <NavLink className="mobilebar-alerts" to="/settings" aria-label="Alert settings">
@@ -579,7 +551,6 @@ function PageHead({
   return (
     <header className="page-head">
       <div>
-        <p className="eyebrow">MEDIMATE AI</p>
         <h1>{title}</h1>
         <p>{description}</p>
       </div>
@@ -624,7 +595,7 @@ function Dashboard() {
     <>
       <PageHead
         title={`${greeting()}${firstName ? ", " + firstName : ""}`}
-        description="Your daily overview, Today’s schedule, dose confirmation, and saved schedules in one place."
+        description="Here is your medicine plan for today."
       >
         <div className="quick">
           <NavLink to="/medications">
@@ -633,19 +604,8 @@ function Dashboard() {
           <NavLink className="quick-soft" to="/scan">
             <FileScan /> Scan prescription
           </NavLink>
-          <NavLink className="quick-soft" to="/settings">
-            <Bell /> Alert settings
-          </NavLink>
         </div>
       </PageHead>
-      {x.is_demo && (
-        <div className="demo-banner">
-          <AlertTriangle size={18} />
-          <span>
-            <b>Demo account:</b> the health records shown here are sample data.
-          </span>
-        </div>
-      )}
       <section className="stats">
         <Stat
           title="Active medicines"
@@ -801,14 +761,17 @@ function DoseRow({
           {event.medication?.meal_timing && <span className="meal-tag">{event.medication.meal_timing}</span>}
         </span>
       </div>
-      <span
-        className={
-          "badge " +
-          (display === "taken" ? "good" : display === "upcoming" ? "" : "warn")
-        }
-      >
-        {label}
-      </span>
+      {/* A recorded dose already shows its state on the selected button. */}
+      {!(onAction && event.recorded_at) && (
+        <span
+          className={
+            "badge " +
+            (display === "taken" ? "good" : display === "upcoming" ? "" : "warn")
+          }
+        >
+          {label}
+        </span>
+      )}
       {onAction && (
         <div className="dose-buttons">
           {([["taken", "Taken"], ["skipped", "Skip"], ["missed", "Missed"]] as const).map(([status, text]) => {
@@ -3258,7 +3221,6 @@ function NotificationSettingsCard() {
   const prefs = q("notif-prefs", "/api/notifications/preferences");
   const history = q("notif-history", "/api/notifications/history");
   const installPrompt = useInstallPrompt();
-  const nativeAndroid = isAndroidWebView();
   const [form, setForm] = useState({
     enabled: true,
     due_reminders: true,
@@ -3292,12 +3254,12 @@ function NotificationSettingsCard() {
   }, [prefs.data]);
 
   useEffect(() => {
-    if (nativeAndroid || !("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
     navigator.serviceWorker.ready
       .then((reg) => reg.pushManager.getSubscription())
       .then((sub) => setCurrentEndpoint(sub?.endpoint || ""))
       .catch(() => undefined);
-  }, [nativeAndroid]);
+  }, []);
 
   const buildPayload = () => ({
     enabled: form.enabled,
@@ -3324,7 +3286,6 @@ function NotificationSettingsCard() {
       }),
     onSuccess: () => {
       setSavedFlag(true);
-      androidBridge()?.syncNow?.();
       void qc.invalidateQueries({ queryKey: ["notif-prefs"] });
     },
   });
@@ -3341,17 +3302,11 @@ function NotificationSettingsCard() {
         method: "PUT",
         body: JSON.stringify(buildPayload()),
       });
-      if (nativeAndroid && androidBridge()?.sendTestNotification) {
-        androidBridge().sendTestNotification();
-        return { channels: ["android-app"] };
-      }
       return api("/api/notifications/test", { method: "POST" });
     },
     onSuccess: (res) => {
-      const label = (res.channels || []).includes("android-app")
-        ? "MediMate Android app"
-        : (res.channels || []).join(" + ") || "MediMate Push";
-      setTestNotice(`Test notification sent directly from ${label}.`);
+      const label = (res.channels || []).join(" + ") || "MediMate Push";
+      setTestNotice(`Test notification sent through ${label}.`);
       void qc.invalidateQueries({ queryKey: ["notif-prefs"] });
       void qc.invalidateQueries({ queryKey: ["notif-history"] });
     },
@@ -3445,11 +3400,10 @@ function NotificationSettingsCard() {
   return (
     <article className="card">
       <Bell />
-      <h2>Phone &amp; smartwatch alerts</h2>
+      <h2>Reminders</h2>
       <p>
-        Get due, overdue, missed-dose, and low-stock notifications on Android,
-        iPhone, Wear OS, Galaxy Watch, and Apple Watch — with one-tap{" "}
-        <b>Mark Taken</b> and <b>Skip</b> actions.
+        Get due, overdue, missed-dose and low-stock notifications on this phone
+        or computer, with one-tap <b>Mark Taken</b> and <b>Skip</b> actions.
       </p>
 
       <label className="notif-switch">
@@ -3615,9 +3569,8 @@ function NotificationSettingsCard() {
         </ol>
       </div>
 
-      {!nativeAndroid && (
         <div className="notif-box">
-          <h3><Smartphone size={16} /> Direct Browser / Home Screen Push</h3>
+          <h3><Bell size={16} /> Notifications on this device</h3>
           <div className="notif-row">
             {thisDeviceSubscribed ? (
               <span className="pill-ok"><Check size={14} /> Subscribed on this device</span>
@@ -3636,13 +3589,13 @@ function NotificationSettingsCard() {
           </div>
           {iosNeedsHomeScreen && (
             <p className="fine">
-              <b>iPhone &amp; Apple Watch:</b> Open in Safari, tap <b>Share → Add to Home Screen</b>,
+              <b>iPhone:</b> Open in Safari, tap <b>Share → Add to Home Screen</b>,
               then launch MediMate from your Home Screen icon to allow push notifications.
             </p>
           )}
           {!window.isSecureContext && (
             <p className="fine">
-              Mobile browsers require an <b>HTTPS</b> URL (or the <b>MediMate.apk</b> Android app above) to deliver push notifications.
+              Mobile browsers require an <b>HTTPS</b> address to deliver push notifications.
             </p>
           )}
           {perm === "denied" && (
@@ -3671,7 +3624,6 @@ function NotificationSettingsCard() {
             </div>
           )}
         </div>
-      )}
 
       <div className="save-row">
         <button
@@ -3763,7 +3715,7 @@ function SettingsPage() {
     <>
       <PageHead
         title="Settings"
-        description="Manage AI data sharing and phone or smartwatch notifications."
+        description="Manage AI data sharing and reminders."
       />
       <section className="settings-grid">
         <article className="card">
@@ -3854,11 +3806,6 @@ function MutationNotice() {
 }
 const client = new QueryClient({
   mutationCache: new MutationCache({
-    onSuccess: () => {
-      if (isAndroidWebView() && hasSession()) {
-        androidBridge()?.syncNow?.();
-      }
-    },
     onError: (error) =>
       window.dispatchEvent(
         new CustomEvent("mutation-error", { detail: error.message }),

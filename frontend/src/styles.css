@@ -82,6 +82,19 @@ p {
 .brand span {
   color: #0f8b8d;
 }
+.brand .logo {
+  width: 28px;
+  height: 28px;
+}
+.brand.small .logo {
+  width: 24px;
+  height: 24px;
+}
+.brand-mark img {
+  width: 56px;
+  height: 56px;
+  margin-bottom: 14px;
+}
 .brand.small {
   font-size: 16px;
 }
@@ -201,7 +214,6 @@ p {
   justify-content: center;
   width: 100%;
 }
-.demo-banner,
 .error {
   display: flex;
   align-items: flex-start;
@@ -213,7 +225,6 @@ p {
   margin-bottom: 20px;
   line-height: 1.45;
 }
-.demo-banner svg,
 .error svg {
   flex-shrink: 0;
   margin-top: 2px;
@@ -1443,6 +1454,7 @@ textarea {
   margin-top: 18px;
 }
 .scan-layout ol {
+  list-style: decimal;
   padding-left: 20px;
   line-height: 1.9;
   color: #486581;

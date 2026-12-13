@@ -1,5 +1,5 @@
 const SHELL_CACHE = "medimate-shell-v1";
-const SHELL_ASSETS = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/badge-72.png"];
+const SHELL_ASSETS = ["/", "/manifest.webmanifest", "/logo.svg", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png", "/badge-72.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

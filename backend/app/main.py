@@ -575,9 +575,6 @@ def logout(request:Request,response:Response,s:DB):
             if not s.get(RevokedSession,digest):s.add(RevokedSession(digest=digest))
     if candidates:s.commit()
     response.delete_cookie("medimate_session",path="/");return {"ok":True}
-@app.post("/api/auth/mobile-session")
-def mobile_session(user:UserDep):
-    return {"token":token(user,hours=24*30),"expires_in_hours":24*30}
 @app.get("/api/auth/me")
 def me(user:UserDep):return {"id":user.id,"email":user.email,"full_name":user.profile.full_name,"is_demo":user.profile.is_demo}
 
@@ -1129,8 +1126,8 @@ if web_dist.exists():
         if path:
             candidate=(web_dist_resolved/path).resolve()
             if candidate.is_relative_to(web_dist_resolved) and candidate.is_file():
-                headers={"Cache-Control":"no-cache"} if path in ("sw.js","medimate.apk") else None
-                media_type="application/manifest+json" if path.endswith(".webmanifest") else ("application/vnd.android.package-archive" if path.endswith(".apk") else None)
-                return FileResponse(candidate,media_type=media_type,headers=headers,filename="MediMate.apk" if path.endswith(".apk") else None)
+                headers={"Cache-Control":"no-cache"} if path=="sw.js" else None
+                media_type="application/manifest+json" if path.endswith(".webmanifest") else None
+                return FileResponse(candidate,media_type=media_type,headers=headers)
         return FileResponse(web_dist/"index.html")
 

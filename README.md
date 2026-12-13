@@ -1,4 +1,4 @@
-# MediMate
+# <img src="frontend/public/logo.svg" alt="" width="40" align="top"> MediMate
 
 > A private medication manager for the browser: track medicines and daily doses, get reminders, keep a running stock count, scan prescriptions with AI review, and ask a consent-gated AI assistant about your own plan.
 
@@ -63,9 +63,9 @@ Looking for the offline Android app? See the separate Flutter project, MediMate 
 
 ## Screenshots
 
-| Today's schedule | Prescription scan |
+| Stock | Prescription scan |
 | --- | --- |
-| ![Schedule](docs/screenshots/schedule.png) | ![Prescription scan](docs/screenshots/prescription-scan.png) |
+| ![Stock](docs/screenshots/stock.png) | ![Prescription scan](docs/screenshots/prescription-scan.png) |
 | **AI assistant** | **Safety centre** |
 | ![Assistant](docs/screenshots/assistant.png) | ![Safety centre](docs/screenshots/safety.png) |
 
@@ -153,7 +153,7 @@ Open **http://localhost:5174**. The dev frontend calls the API at `http://localh
 
 ## Notifications
 
-Configure them in **Settings → Phone & smartwatch alerts**:
+Configure them in **Settings → Reminders**:
 
 - Phone browsers require **HTTPS** for push subscriptions (`http://localhost` works on the same PC).
 - **Android**: open MediMate in Chrome, tap **Install Web App**, then **Enable on this device**.
@@ -192,7 +192,7 @@ flowchart LR
     API --> Files[["Upload folder<br/>prescription images"]]
     API -->|"OCR + chat<br/>(server-side key)"| Gemini["Google Gemini API"]
     API -->|"label excerpts"| FDA["openFDA drug label API"]
-    API -->|"VAPID Web Push<br/>& ntfy relay"| Watch["Phone & Smartwatch<br/>(Mark Taken / Skip)"]
+    API -->|"VAPID Web Push"| Phone["Phone or computer<br/>(Mark Taken / Skip)"]
 ```
 
 - **Frontend**: a React 18 + TypeScript single-page PWA (`frontend/src/main.tsx`, `frontend/public/sw.js`, `frontend/public/manifest.webmanifest`) built with Vite. TanStack Query manages server state, and Service Worker `BroadcastChannel` updates refresh open tabs immediately when a dose is confirmed from a notification.
@@ -238,7 +238,7 @@ Interactive OpenAPI docs are served by FastAPI at **http://127.0.0.1:8000/docs**
 | Area | Endpoints |
 | --- | --- |
 | Health | `GET /health` |
-| Auth | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/demo`, `POST /api/auth/logout`, `POST /api/auth/mobile-session`, `GET /api/auth/me` |
+| Auth | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/demo`, `POST /api/auth/logout`, `GET /api/auth/me` |
 | Profile | `GET/PUT /api/profile`; `GET/POST /api/allergies`, `PUT/DELETE /api/allergies/{id}`; same for `/api/conditions` |
 | Medicines | `GET/POST /api/medications`, `GET/PUT /api/medications/{id}` |
 | Stock | `GET/POST /api/medications/{id}/stock` |
@@ -348,7 +348,7 @@ Not implemented: rate limiting on login, CSRF tokens (SameSite=Lax cookies are t
 
 ## Limitations
 
-- **Phone Web Push requires HTTPS**: browser Service Worker push subscriptions on mobile devices work over HTTPS (or `http://localhost` on the same computer). Over plain HTTP, use the built-in `ntfy` relay or an HTTPS tunnel.
+- **Phone Web Push requires HTTPS**: browser Service Worker push subscriptions on mobile devices work over HTTPS (or `http://localhost` on the same computer). Over plain HTTP, use an HTTPS tunnel.
 - **Background reminder process**: scheduled reminders are dispatched by the FastAPI server while it is running.
 - **No drug interaction checking**: the safety centre compares names only (allergy names and duplicate generic names).
 - **Prescription scanning**: needs a Gemini API key and internet access. It supports JPG/PNG only, not PDF. Output quality depends on image clarity, and responses typically take 15–30 seconds.
@@ -364,7 +364,7 @@ Not implemented: rate limiting on login, CSRF tokens (SameSite=Lax cookies are t
 Google has retired the configured model. Set `GEMINI_MODEL=gemini-3.5-flash` (or a newer available model) in `backend/.env` and restart.
 
 **Phone notifications don't subscribe over local Wi-Fi HTTP**
-Mobile browsers restrict Service Worker push (`PushManager`) to HTTPS origins. Either serve MediMate over HTTPS (e.g. Tailscale Funnel, Cloudflare Tunnel, or a reverse proxy) or enable **ntfy push relay** in **Settings → Phone & smartwatch alerts**.
+Mobile browsers restrict Service Worker push (`PushManager`) to HTTPS origins. Either serve MediMate over HTTPS (e.g. Tailscale Funnel, Cloudflare Tunnel, or a reverse proxy).
 
 **Changes to `backend/.env` have no effect**
 `run-local.sh` and `run-local.ps1` start the server without auto-reload. Stop it with `Ctrl+C` and start it again.
