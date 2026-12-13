@@ -107,8 +107,8 @@ class ReminderSettingsScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
           const Text(
-            'Android may delay inexact alarms. Battery settings can also '
-            'restrict delivery; times are not guaranteed.',
+            'Battery saver settings can restrict or delay reminders; times '
+            'are not guaranteed.',
           ),
         ],
       ),

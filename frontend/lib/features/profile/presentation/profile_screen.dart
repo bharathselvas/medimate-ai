@@ -9,6 +9,7 @@ import '../../reminders/providers.dart';
 import '../data/profile_models.dart';
 import '../data/profile_repository_exception.dart';
 import '../providers.dart';
+import 'gemini_key_card.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -146,6 +147,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   onDelete: () => _deleteCondition(condition),
                   deleting: _deleting,
                 ),
+            const SizedBox(height: 22),
+            const SectionHeading('AI features (Gemini)'),
+            const SizedBox(height: 8),
+            const GeminiKeyCard(),
           ],
         ),
       ),

@@ -234,8 +234,7 @@ class ReminderNotificationController
           lastSynchronized: DateTime.now(),
           message: _withConflict(
             result.deferredCount == 0
-                ? '${result.pendingCount} upcoming local reminders synchronized. '
-                      'Android may delay inexact alarms.'
+                ? '${result.pendingCount} upcoming local reminders synchronized.'
                 : '${result.pendingCount} local reminders are pending; '
                       '${result.deferredCount} more are deferred to stay within '
                       'Android scheduling limits.',

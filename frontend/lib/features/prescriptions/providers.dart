@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/database/database_providers.dart';
 import '../../core/config/gemini_config.dart';
+import '../../core/config/gemini_key.dart';
 import '../medications/providers.dart';
 import 'data/prescription_image_picker.dart';
 import 'data/prescription_models.dart';
@@ -32,7 +33,7 @@ final prescriptionOcrServiceProvider = Provider<PrescriptionOcrService>((ref) {
   ref.onDispose(() => dio.close(force: true));
   return PrescriptionOcrService(
     dio: dio,
-    apiKey: GeminiConfig.apiKey,
+    apiKey: ref.watch(geminiApiKeyProvider),
     model: GeminiConfig.model,
   );
 });

@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/config/gemini_config.dart';
+import '../../core/config/gemini_key.dart';
 import '../../core/database/database_providers.dart';
 import '../home/data/dose_event_providers.dart';
 import '../knowledge/providers.dart';
@@ -24,7 +25,7 @@ final geminiChatServiceProvider = Provider<GeminiChatService>((ref) {
   ref.onDispose(() => dio.close(force: true));
   return GeminiChatService(
     dio: dio,
-    apiKey: GeminiConfig.apiKey,
+    apiKey: ref.watch(geminiApiKeyProvider),
     model: GeminiConfig.model,
   );
 });

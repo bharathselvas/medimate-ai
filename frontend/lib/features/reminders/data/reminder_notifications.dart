@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:permission_handler/permission_handler.dart' as permissions;
@@ -16,11 +17,47 @@ import 'profile_time.dart' show currentDateInTimezone, timezoneLocation;
 
 const _notificationKind = 'medication_dose';
 const _notificationTitle = 'Medication reminder';
-const _channelId = 'medication_reminders';
+const _snoozeKind = 'medication_snooze';
+// Android fixes a channel's sound when it is created, so the alarm sound
+// needs its own channel id.
+const _channelId = 'medication_alarms';
 const _channelName = 'Medication reminders';
 const _channelDescription = 'Reminders for scheduled medication doses.';
 // Keep a reserve below Android's per-app alarm limit for unrelated alarms.
 const _maximumPendingDoseNotifications = 450;
+const _snoozeIdOffset = 1000000000;
+const _snoozeDelay = Duration(minutes: 10);
+const _takenAction = 'taken';
+const _snoozeAction = 'snooze';
+
+AndroidNotificationDetails _doseNotificationDetails() =>
+    AndroidNotificationDetails(
+      _channelId,
+      _channelName,
+      channelDescription: _channelDescription,
+      importance: Importance.max,
+      priority: Priority.max,
+      visibility: NotificationVisibility.private,
+      category: AndroidNotificationCategory.alarm,
+      icon: 'ic_notification',
+      sound: const UriAndroidNotificationSound(
+        'content://settings/system/alarm_alert',
+      ),
+      audioAttributesUsage: AudioAttributesUsage.alarm,
+      vibrationPattern: Int64List.fromList([0, 800, 400, 800, 400, 800]),
+      actions: const [
+        AndroidNotificationAction(
+          _takenAction,
+          'I took it',
+          showsUserInterface: true,
+        ),
+        AndroidNotificationAction(
+          _snoozeAction,
+          'Snooze 10 min',
+          showsUserInterface: true,
+        ),
+      ],
+    );
 
 class ReminderSyncResult {
   const ReminderSyncResult({
@@ -129,15 +166,56 @@ class FlutterReminderNotificationPlatform
       settings: const InitializationSettings(
         android: AndroidInitializationSettings('ic_notification'),
       ),
-      onDidReceiveNotificationResponse: (response) => onTap(response.payload),
+      onDidReceiveNotificationResponse: (response) async =>
+          onTap(await _handleResponse(response)),
     );
+  }
+
+  /// Snooze is handled here; "I took it" is marked in the payload for the app.
+  Future<String?> _handleResponse(NotificationResponse? response) async {
+    if (response == null) return null;
+    final eventId = doseEventIdFromNotificationPayload(response.payload);
+    if (eventId == null) return response.payload;
+    if (response.actionId == _snoozeAction) {
+      await _snooze(eventId);
+      return null;
+    }
+    if (response.actionId != _takenAction) return response.payload;
+    return jsonEncode({
+      ...jsonDecode(response.payload!) as Map<String, dynamic>,
+      'action': _takenAction,
+    });
+  }
+
+  Future<void> _snooze(int eventId) async {
+    await _plugin.zonedSchedule(
+      id: eventId + _snoozeIdOffset,
+      title: _notificationTitle,
+      body: "It's time for your medicine.",
+      scheduledDate: timezone.TZDateTime.now(timezone.UTC).add(_snoozeDelay),
+      notificationDetails: NotificationDetails(
+        android: _doseNotificationDetails(),
+      ),
+      androidScheduleMode: await _scheduleMode(),
+      payload: jsonEncode({'kind': _snoozeKind, 'dose_event_id': eventId}),
+    );
+  }
+
+  Future<AndroidScheduleMode> _scheduleMode() async {
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    return await android?.canScheduleExactNotifications() ?? false
+        ? AndroidScheduleMode.exactAllowWhileIdle
+        : AndroidScheduleMode.inexactAllowWhileIdle;
   }
 
   @override
   Future<String?> initialNotificationPayload() async {
     final details = await _plugin.getNotificationAppLaunchDetails();
     if (details?.didNotificationLaunchApp != true) return null;
-    return details?.notificationResponse?.payload;
+    return _handleResponse(details?.notificationResponse);
   }
 
   @override
@@ -195,19 +273,10 @@ class FlutterReminderNotificationPlatform
       title: _notificationTitle,
       body: body,
       scheduledDate: scheduledAt,
-      notificationDetails: const NotificationDetails(
-        android: AndroidNotificationDetails(
-          _channelId,
-          _channelName,
-          channelDescription: _channelDescription,
-          importance: Importance.high,
-          priority: Priority.high,
-          visibility: NotificationVisibility.private,
-          category: AndroidNotificationCategory.reminder,
-          icon: 'ic_notification',
-        ),
+      notificationDetails: NotificationDetails(
+        android: _doseNotificationDetails(),
       ),
-      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      androidScheduleMode: await _scheduleMode(),
       payload: payload,
     );
   }
@@ -288,7 +357,8 @@ class ReminderNotificationService {
   Future<void> cancelDoseNotifications() async {
     final pending = await _platform.pendingRequests();
     for (final request in pending) {
-      if (_isDoseNotification(request.payload)) {
+      if (_isDoseNotification(request.payload) ||
+          _snoozedEventId(request.payload) != null) {
         await _platform.cancel(request.id);
       }
     }
@@ -373,6 +443,15 @@ class ReminderNotificationService {
           event: event,
           showMedicationName: preferences.showMedicationNames,
         );
+      }
+    }
+
+    // A snooze is only worth ringing while its dose is still unconfirmed.
+    final unconfirmed = upcoming.map((event) => event.id).toSet();
+    for (final request in pending) {
+      final snoozed = _snoozedEventId(request.payload);
+      if (snoozed != null && !unconfirmed.contains(snoozed)) {
+        await _platform.cancel(request.id);
       }
     }
 
@@ -497,6 +576,24 @@ bool _isDoseNotification(String? payload) {
   }
 }
 
+int? _snoozedEventId(String? payload) {
+  if (payload == null) return null;
+  try {
+    final data = jsonDecode(payload);
+    if (data is! Map<String, dynamic> || data['kind'] != _snoozeKind) {
+      return null;
+    }
+    final eventId = data['dose_event_id'];
+    return eventId is int ? eventId : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+bool isTakenNotificationAction(String? payload) =>
+    doseEventIdFromNotificationPayload(payload) != null &&
+    (jsonDecode(payload!) as Map<String, dynamic>)['action'] == _takenAction;
+
 String _doseNotificationPayload(DoseEvent event, bool showMedicationName) =>
     jsonEncode({
       'kind': _notificationKind,
@@ -514,7 +611,8 @@ int? doseEventIdFromNotificationPayload(String? payload) {
   if (payload == null) return null;
   try {
     final data = jsonDecode(payload);
-    if (data is! Map<String, dynamic> || data['kind'] != _notificationKind) {
+    if (data is! Map<String, dynamic> ||
+        (data['kind'] != _notificationKind && data['kind'] != _snoozeKind)) {
       return null;
     }
     final eventId = data['dose_event_id'];

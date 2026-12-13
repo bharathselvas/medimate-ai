@@ -5,6 +5,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/routing/app_router.dart';
 import 'core/theme/app_theme.dart';
+import 'features/home/data/dose_event_providers.dart';
+import 'features/home/providers.dart';
+import 'features/medications/providers.dart';
 import 'features/reminders/data/reminder_notifications.dart';
 import 'features/reminders/providers.dart';
 
@@ -60,7 +63,31 @@ class _MediMateAppState extends ConsumerState<MediMateApp>
   void _handleNotificationTap(String? payload) {
     final eventId = doseEventIdFromNotificationPayload(payload);
     if (eventId == null || !mounted) return;
+    if (isTakenNotificationAction(payload)) {
+      unawaited(_markTaken(eventId));
+      return;
+    }
     ref.read(appRouterProvider).go('/dose-events/$eventId');
+  }
+
+  Future<void> _markTaken(int eventId) async {
+    try {
+      await ref
+          .read(doseEventRepositoryProvider)
+          .updateStatus(eventId, 'taken');
+      if (!mounted) return;
+      ref
+        ..invalidate(todayDosesProvider)
+        ..invalidate(doseEventProvider(eventId))
+        ..invalidate(lowStockProvider);
+      ref.read(appRouterProvider).go('/home');
+      await ref
+          .read(reminderNotificationControllerProvider.notifier)
+          .onLocalDataChanged();
+    } on Exception {
+      // Show the dose so the user can confirm it by hand.
+      if (mounted) ref.read(appRouterProvider).go('/dose-events/$eventId');
+    }
   }
 
   @override

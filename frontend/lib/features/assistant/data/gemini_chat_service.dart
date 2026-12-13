@@ -102,7 +102,7 @@ class GeminiChatService {
         _placeholderKeys.contains(normalizedKey.toLowerCase())) {
       throw const ChatException(
         ChatError.notConfigured,
-        'AI chat is not configured. Set GEMINI_API_KEY for this demo build.',
+        'AI chat is not configured. Add your Gemini API key in Profile.',
       );
     }
 
@@ -171,7 +171,7 @@ class GeminiChatService {
             (statusCode == 400 && _isInvalidApiKey(response.data))) {
           throw const ChatException(
             ChatError.authentication,
-            'Gemini rejected the demo API key. Check GEMINI_API_KEY and API access.',
+            'Gemini rejected the API key. Check the key in Profile.',
           );
         }
         if (statusCode == 429) {
