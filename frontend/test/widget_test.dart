@@ -34,11 +34,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('No medicines yet'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('nav-AI Assistant')));
+    await _openFromMore(tester, 'AI Assistant');
     await tester.pumpAndSettle();
     expect(find.text('Ask a health question'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('nav-Safety')));
+    await _openFromMore(tester, 'Safety');
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Drug interactions'),
@@ -52,7 +52,7 @@ void main() {
     );
     expect(find.text('Drug interactions'), findsOneWidget);
 
-    await tester.tap(find.byKey(const Key('nav-Profile')));
+    await _openFromMore(tester, 'Profile');
     await tester.pumpAndSettle();
     expect(find.text('No personal profile yet'), findsOneWidget);
 
@@ -79,14 +79,6 @@ void main() {
     expect(find.text('Loading today’s doses'), findsOneWidget);
 
     completer.complete(const <DoseEvent>[]);
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('No medicines added yet.'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('No medicines added yet.'), findsOneWidget);
-    await tester.drag(find.byType(ListView).first, const Offset(0, 700));
     await tester.pumpAndSettle();
     expect(find.text('No doses scheduled for today.'), findsOneWidget);
     _resetSize(tester);
@@ -139,6 +131,12 @@ List<Override> _overrides({Override? dosesOverride}) => [
   ),
   profileProvider.overrideWith((ref) async => null),
 ];
+
+Future<void> _openFromMore(WidgetTester tester, String label) async {
+  await tester.tap(find.byKey(const Key('nav-More')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byKey(Key('nav-$label')));
+}
 
 void _setMobileSize(WidgetTester tester) {
   tester.view.physicalSize = const Size(1170, 2532);

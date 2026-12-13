@@ -20,122 +20,98 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
   });
 
-  testWidgets(
-    'dashboard displays local profile, schedule, progress, medicines, stock, and safety',
-    (tester) async {
-      _setMobileSize(tester);
-      final doses = [
-        _dose(1, 'Morning medicine', 'taken', actualTakenAt: DateTime.now()),
-        _dose(2, 'Second medicine', 'skipped'),
-        _dose(3, 'Third medicine', 'missed'),
-        _dose(4, 'Long-named medicine for small screens', 'scheduled'),
-      ];
-      await _mount(
-        tester,
-        overrides: _overrides(
-          medications: [
-            const Medication(
-              id: 21,
-              name: 'Current medicine',
-              status: 'active',
-              strength: '10 mg',
-              frequency: 'Once daily',
-            ),
-            const Medication(id: 22, name: 'Paused medicine', status: 'paused'),
-          ],
-          doses: doses,
-          profile: const HealthProfile(
-            id: 1,
-            fullName: 'Riya Singh',
-            timezone: 'Asia/Kolkata',
+  testWidgets('today screen shows doses, progress and low stock', (
+    tester,
+  ) async {
+    _setMobileSize(tester);
+    await _mount(
+      tester,
+      overrides: _overrides(
+        doses: [
+          _dose(1, 'Morning medicine', 'taken', actualTakenAt: DateTime.now()),
+          _dose(2, 'Second medicine', 'skipped'),
+          _dose(3, 'Third medicine', 'missed'),
+          _dose(4, 'Long-named medicine for small screens', 'scheduled'),
+        ],
+        profile: const HealthProfile(
+          id: 1,
+          fullName: 'Riya Singh',
+          timezone: 'Asia/Kolkata',
+        ),
+        stock: const [
+          MedicationStock(
+            medicationId: 21,
+            medicineName: 'Current medicine',
+            stockStatus: 'low',
+            currentQuantity: '2',
+            quantityUnit: 'tablets',
+            estimatedDaysRemaining: '3.5',
           ),
-          stock: const [
-            MedicationStock(
-              medicationId: 21,
-              medicineName: 'Current medicine',
-              stockStatus: 'low',
-              currentQuantity: '2',
-              quantityUnit: 'tablets',
-              estimatedDaysRemaining: '3.5',
-            ),
-          ],
-          safety: _safetyWithFinding(),
-        ),
-      );
+        ],
+      ),
+    );
 
-      expect(find.textContaining('Riya Singh'), findsOneWidget);
-      expect(find.text('Today’s schedule'), findsOneWidget);
-      expect(find.byKey(const Key('home-dose-1')), findsOneWidget);
-      expect(find.text('Taken'), findsWidgets);
-      expect(find.text('Skipped'), findsWidgets);
-      expect(find.text('Missed'), findsWidgets);
-      expect(find.text('Scheduled'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Remaining'),
-        240,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('Remaining'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('1 active medicine'),
-        240,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('1 active medicine'), findsOneWidget);
-      expect(find.text('Current medicine'), findsWidgets);
+    expect(find.textContaining('Riya Singh'), findsOneWidget);
+    expect(find.text('Today’s schedule'), findsOneWidget);
+    expect(find.text('1 of 4 taken'), findsOneWidget);
+    expect(find.byKey(const Key('home-dose-1')), findsOneWidget);
+    expect(find.textContaining('Morning · '), findsOneWidget);
+    final list = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('home-take-08:30:00')),
+      240,
+      scrollable: list,
+    );
+    expect(find.text('I took it'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('home-stock-21')),
+      280,
+      scrollable: list,
+    );
+    expect(find.textContaining('Remaining: 2 tablets'), findsOneWidget);
+    _resetSize(tester);
+  });
 
-      await tester.scrollUntilVisible(
-        find.byKey(const Key('home-stock-21')),
-        280,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.textContaining('Remaining: 2 tablets'), findsOneWidget);
-      expect(find.textContaining('Estimated 3.5 days left'), findsOneWidget);
+  testWidgets('one button covers every pending dose at that time', (
+    tester,
+  ) async {
+    _setMobileSize(tester);
+    await _mount(
+      tester,
+      overrides: _overrides(
+        doses: [
+          _dose(1, 'First', 'scheduled'),
+          _dose(2, 'Second', 'scheduled'),
+        ],
+      ),
+    );
 
-      await tester.scrollUntilVisible(
-        find.text('Interactions could not be verified.'),
-        280,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.textContaining('1 finding returned'), findsOneWidget);
-      expect(
-        find.textContaining('Interactions could not be verified.'),
-        findsOneWidget,
-      );
-      _resetSize(tester);
-    },
-  );
+    expect(find.byKey(const Key('home-take-08:30:00')), findsOneWidget);
+    expect(find.text('I took them all'), findsOneWidget);
+    _resetSize(tester);
+  });
 
-  testWidgets(
-    'a safety or medication failure does not hide the dose schedule',
-    (tester) async {
-      _setMobileSize(tester);
-      final dose = _dose(1, 'Scheduled medicine', 'scheduled');
-      await _mount(
-        tester,
-        overrides: _overrides(
-          doses: [dose],
-          medicationError: const AppException('Medicines unavailable'),
-          safetyError: const AppException('Safety service unavailable'),
-        ),
-      );
+  testWidgets('a stock failure does not hide the dose schedule', (
+    tester,
+  ) async {
+    _setMobileSize(tester);
+    await _mount(
+      tester,
+      overrides: _overrides(
+        doses: [_dose(1, 'Scheduled medicine', 'scheduled')],
+        stockError: const AppException('Stock unavailable'),
+      ),
+    );
 
-      expect(find.text('Scheduled medicine'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Medicines unavailable'),
-        240,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('Medicines unavailable'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Safety service unavailable'),
-        280,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('Safety service unavailable'), findsOneWidget);
-      _resetSize(tester);
-    },
-  );
+    expect(find.text('Scheduled medicine'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Stock unavailable'),
+      240,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Stock unavailable'), findsOneWidget);
+    _resetSize(tester);
+  });
 
   testWidgets('dose tile opens the existing dose-tracking route', (
     tester,
@@ -154,47 +130,6 @@ void main() {
     _resetSize(tester);
   });
 
-  testWidgets('active medicine opens its existing detail screen', (
-    tester,
-  ) async {
-    _setMobileSize(tester);
-    final medication = const Medication(
-      id: 21,
-      name: 'Current medicine',
-      status: 'active',
-    );
-    await _mount(
-      tester,
-      overrides: _overrides(
-        medications: [medication],
-        medicationDetails: MedicationDetails(
-          medication: medication,
-          schedules: const [],
-          doseEvents: const [],
-          stock: const MedicationStock(
-            medicationId: 21,
-            medicineName: 'Current medicine',
-            stockStatus: 'unknown',
-          ),
-          stockTransactions: const [],
-          identity: MedicationIdentityResult.notAttempted('Current medicine'),
-        ),
-      ),
-    );
-    await tester.scrollUntilVisible(
-      find.byKey(const Key('home-medication-21')),
-      240,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.ensureVisible(find.byKey(const Key('home-medication-21')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('home-medication-21')));
-    await tester.pumpAndSettle();
-    expect(find.text('Medicine details'), findsOneWidget);
-    expect(find.text('Current medicine'), findsOneWidget);
-    _resetSize(tester);
-  });
-
   testWidgets('primary actions remain accessible from home and navigation', (
     tester,
   ) async {
@@ -204,7 +139,10 @@ void main() {
     expect(find.byKey(const Key('home-view-reminders')), findsOneWidget);
     expect(find.byKey(const Key('home-action-add-medicine')), findsOneWidget);
     expect(find.byTooltip('Scan prescription'), findsOneWidget);
-    for (final label in ['My Medicines', 'AI Assistant', 'Safety', 'Profile']) {
+    expect(find.byKey(const Key('nav-My Medicines')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('nav-More')));
+    await tester.pumpAndSettle();
+    for (final label in ['AI Assistant', 'Safety', 'Profile']) {
       expect(find.byKey(Key('nav-$label')), findsOneWidget);
     }
 
@@ -224,18 +162,12 @@ void main() {
     tester,
   ) async {
     _setMobileSize(tester);
-    var medicationLoads = 0;
     var doseLoads = 0;
     var profileLoads = 0;
     var stockLoads = 0;
-    var safetyLoads = 0;
     await _mount(
       tester,
       overrides: [
-        medicationsProvider.overrideWith((ref) async {
-          medicationLoads++;
-          return const <Medication>[];
-        }),
         todayDosesProvider.overrideWith((ref) async {
           doseLoads++;
           return <DoseEvent>[];
@@ -248,28 +180,16 @@ void main() {
           stockLoads++;
           return const <MedicationStock>[];
         }),
-        safetyAssessmentProvider.overrideWith((ref) async {
-          safetyLoads++;
-          return _safetyWithFinding();
-        }),
         ..._sharedOverrides(),
       ],
     );
-    expect([
-      medicationLoads,
-      doseLoads,
-      profileLoads,
-      stockLoads,
-      safetyLoads,
-    ], everyElement(1));
+    expect([doseLoads, profileLoads, stockLoads], everyElement(1));
 
     await tester.drag(find.byType(ListView).first, const Offset(0, 500));
     await tester.pumpAndSettle();
-    expect(medicationLoads, greaterThan(1));
     expect(doseLoads, greaterThan(1));
     expect(profileLoads, greaterThan(1));
     expect(stockLoads, greaterThan(1));
-    expect(safetyLoads, greaterThan(1));
     _resetSize(tester);
   });
 }
@@ -290,27 +210,21 @@ List<Override> _overrides({
   List<MedicationStock> stock = const [],
   HealthProfile? profile,
   SafetyAssessment? safety,
-  Object? medicationError,
-  Object? safetyError,
+  Object? stockError,
   DoseEvent? doseDetails,
-  MedicationDetails? medicationDetails,
 }) => [
-  medicationsProvider.overrideWith((ref) async {
-    if (medicationError != null) throw medicationError;
-    return medications;
-  }),
+  medicationsProvider.overrideWith((ref) async => medications),
   todayDosesProvider.overrideWith((ref) async => doses),
-  lowStockProvider.overrideWith((ref) async => stock),
-  profileProvider.overrideWith((ref) async => profile),
-  safetyAssessmentProvider.overrideWith((ref) async {
-    if (safetyError != null) throw safetyError;
-    return safety ?? _safetyWithFinding();
+  lowStockProvider.overrideWith((ref) async {
+    if (stockError != null) throw stockError;
+    return stock;
   }),
+  profileProvider.overrideWith((ref) async => profile),
+  safetyAssessmentProvider.overrideWith(
+    (ref) async => safety ?? _safetyWithFinding(),
+  ),
   if (doseDetails != null)
     doseEventProvider(doseDetails.id).overrideWith((ref) async => doseDetails),
-  if (medicationDetails != null)
-    medicationDetailsProvider(medicationDetails.medication.id)
-        .overrideWith((ref) async => medicationDetails),
   ..._sharedOverrides(),
 ];
 
@@ -332,7 +246,7 @@ DoseEvent _dose(
   medicationId: 21,
   scheduleId: id,
   medicationName: name,
-  scheduledAt: DateTime.now().add(const Duration(hours: 1)),
+  scheduledAt: DateTime.now().subtract(const Duration(minutes: 5)),
   scheduledTime: '08:30:00',
   timezone: 'Asia/Kolkata',
   quantity: '1',

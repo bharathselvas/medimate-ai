@@ -4,14 +4,14 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/app_exception.dart';
 import '../../../core/widgets/feedback_widgets.dart';
-import '../../medications/data/medication.dart';
+import '../../medications/data/management_refresh.dart';
 import '../../medications/data/medication_management_models.dart';
 import '../../medications/providers.dart';
 import '../../profile/data/profile_models.dart';
 import '../../profile/providers.dart';
-import '../../safety/data/safety_assessment.dart';
-import '../../safety/providers.dart';
+import '../../reminders/providers.dart';
 import '../data/dose_event.dart';
+import '../data/dose_event_providers.dart';
 import '../providers.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -22,39 +22,43 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
+  bool _saving = false;
+
   @override
   Widget build(BuildContext context) {
-    final medications = ref.watch(medicationsProvider);
     final doses = ref.watch(todayDosesProvider);
     final profile = ref.watch(profileProvider);
     final stock = ref.watch(lowStockProvider);
-    final safety = ref.watch(safetyAssessmentProvider);
+    final reminders = ref.watch(reminderNotificationControllerProvider);
+    final lowStock = stock.asData?.value.isNotEmpty ?? false;
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('MediMate AI'),
+        title: const Text('MediMate'),
         actions: [
           IconButton(
-            tooltip: 'Refresh dashboard',
-            onPressed: _refresh,
-            icon: const Icon(Icons.refresh),
-          ),
-          IconButton(
-            tooltip: 'Profile',
-            onPressed: () => context.go('/profile'),
-            icon: const Icon(Icons.person_outline),
+            key: const Key('home-view-reminders'),
+            tooltip: 'View reminders',
+            onPressed: () => context.push('/reminders'),
+            icon: const Icon(Icons.notifications_outlined),
           ),
           IconButton(
             tooltip: 'Scan prescription',
             onPressed: () => context.push('/prescriptions/scan'),
             icon: const Icon(Icons.document_scanner_outlined),
           ),
+          IconButton(
+            key: const Key('home-action-add-medicine'),
+            tooltip: 'Add medicine',
+            onPressed: () => context.push('/medicines/new'),
+            icon: const Icon(Icons.add_circle_outline),
+          ),
           const SizedBox(width: 8),
         ],
       ),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1000),
+          constraints: const BoxConstraints(maxWidth: 700),
           child: RefreshIndicator(
             onRefresh: _refresh,
             child: ListView(
@@ -66,72 +70,38 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   onRetryProfile: () => ref.invalidate(profileProvider),
                 ),
                 const SizedBox(height: 16),
-                SectionHeading(
-                  'Today’s schedule',
-                  trailing: TextButton(
-                    key: const Key('home-view-reminders'),
-                    onPressed: () => context.push('/reminders'),
-                    child: const Text('View reminders'),
+                if (reminders.initialized &&
+                    !reminders.enabled &&
+                    reminders.syncStatus != ReminderSyncStatus.failed) ...[
+                  _ReminderPrompt(
+                    onEnable: () => ref
+                        .read(reminderNotificationControllerProvider.notifier)
+                        .enableReminders(),
                   ),
-                ),
+                  const SizedBox(height: 16),
+                ],
+                const SectionHeading('Today’s schedule'),
                 const SizedBox(height: 4),
-                _AdherenceSummary(doses: doses),
-                const SizedBox(height: 8),
                 _TodaySchedule(
                   doses: doses,
+                  saving: _saving,
                   onRetry: () => ref.invalidate(todayDosesProvider),
                   onOpenDose: (dose) =>
                       context.push('/local-dose-events/${dose.id}'),
-                  onReminders: () => context.push('/reminders'),
+                  onTake: _take,
                 ),
-                const SizedBox(height: 16),
-                SectionHeading(
-                  'Active medicines',
-                  trailing: IconButton(
-                    key: const Key('home-action-add-medicine'),
-                    tooltip: 'Add medicine',
-                    onPressed: () => context.push('/medicines/new'),
-                    icon: const Icon(Icons.add_circle_outline),
+                if (lowStock || stock.hasError) ...[
+                  const SizedBox(height: 16),
+                  const SectionHeading('Running low'),
+                  const SizedBox(height: 8),
+                  _LowStockSection(
+                    stock: stock,
+                    onRetry: () => ref.invalidate(lowStockProvider),
+                    onOpenMedicine: (item) =>
+                        context.push('/medicines/${item.medicationId}'),
+                    onManage: () => context.go('/medicines'),
                   ),
-                ),
-                const SizedBox(height: 8),
-                _ActiveMedicines(
-                  medications: medications,
-                  onRetry: () => ref.invalidate(medicationsProvider),
-                  onOpenMedicine: (medication) =>
-                      context.push('/medicines/${medication.id}'),
-                  onMedicines: () => context.go('/medicines'),
-                ),
-                const SizedBox(height: 16),
-                SectionHeading(
-                  'Stock and refill alerts',
-                  trailing: TextButton(
-                    onPressed: () => context.go('/medicines'),
-                    child: const Text('Manage'),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                _LowStockSection(
-                  stock: stock,
-                  onRetry: () => ref.invalidate(lowStockProvider),
-                  onOpenMedicine: (item) =>
-                      context.push('/medicines/${item.medicationId}'),
-                  onManage: () => context.go('/medicines'),
-                ),
-                const SizedBox(height: 16),
-                SectionHeading(
-                  'Safety overview',
-                  trailing: TextButton(
-                    onPressed: () => context.go('/safety'),
-                    child: const Text('Review'),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                _SafetySummary(
-                  safety: safety,
-                  onRetry: () => ref.invalidate(safetyAssessmentProvider),
-                  onOpenSafety: () => context.go('/safety'),
-                ),
+                ],
               ],
             ),
           ),
@@ -140,13 +110,55 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  Future<void> _take(List<DoseEvent> pending) async {
+    setState(() => _saving = true);
+    try {
+      final notices = await _setStatus(pending, 'taken');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(notices.isEmpty ? 'Marked as taken' : notices.first),
+            persist: false,
+            action: SnackBarAction(
+              label: 'Undo',
+              onPressed: () => _setStatus(pending, 'scheduled'),
+            ),
+          ),
+        );
+    } on Object {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not save. Please try again.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<List<String>> _setStatus(List<DoseEvent> doses, String status) async {
+    final repository = ref.read(doseEventRepositoryProvider);
+    final notices = <String>[];
+    for (final dose in doses) {
+      final updated = await repository.updateStatus(dose.id, status);
+      final notice = updated.inventoryIssueMessage;
+      if (notice != null) notices.add(notice);
+    }
+    if (!mounted) return notices;
+    refreshLocalMedicationViews(ref);
+    await ref
+        .read(reminderNotificationControllerProvider.notifier)
+        .onLocalDataChanged();
+    return notices;
+  }
+
   Future<void> _refresh() async {
     final results = await Future.wait<bool>([
-      _refreshRequest(ref.refresh(medicationsProvider.future)),
       _refreshRequest(ref.refresh(todayDosesProvider.future)),
       _refreshRequest(ref.refresh(profileProvider.future)),
       _refreshRequest(ref.refresh(lowStockProvider.future)),
-      _refreshRequest(ref.refresh(safetyAssessmentProvider.future)),
     ]);
     if (mounted && results.contains(false)) {
       ScaffoldMessenger.of(context)
@@ -207,21 +219,56 @@ class _Greeting extends StatelessWidget {
   }
 }
 
+class _ReminderPrompt extends StatelessWidget {
+  const _ReminderPrompt({required this.onEnable});
+
+  final VoidCallback onEnable;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Reminders are off',
+            style: Theme.of(context).textTheme.titleLarge,
+          ),
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            key: const Key('home-enable-reminders'),
+            onPressed: onEnable,
+            icon: const Icon(Icons.notifications_active_outlined),
+            label: const Text('Turn on reminders'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 class _TodaySchedule extends StatelessWidget {
   const _TodaySchedule({
     required this.doses,
+    required this.saving,
     required this.onRetry,
     required this.onOpenDose,
-    required this.onReminders,
+    required this.onTake,
   });
 
+  /// How long before its time a dose group can be confirmed.
+  static const _earlyWindow = Duration(hours: 1);
+
   final AsyncValue<List<DoseEvent>> doses;
+  final bool saving;
   final VoidCallback onRetry;
   final ValueChanged<DoseEvent> onOpenDose;
-  final VoidCallback onReminders;
+  final ValueChanged<List<DoseEvent>> onTake;
 
   @override
   Widget build(BuildContext context) => doses.when(
+    skipLoadingOnReload: true,
     loading: () => const _LoadingCard(label: 'Loading today’s doses'),
     error: (error, _) => _SectionError(
       message: _errorMessage(error, 'Could not load today’s schedule.'),
@@ -245,28 +292,75 @@ class _TodaySchedule extends StatelessWidget {
           ),
         );
       }
-      final visible = items.take(6).toList();
-      return Card(
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            for (var index = 0; index < visible.length; index++) ...[
-              if (index > 0) const Divider(height: 1, indent: 72),
-              _DoseTile(dose: visible[index], onTap: onOpenDose),
-            ],
-            if (items.length > visible.length)
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: TextButton(
-                  onPressed: onReminders,
-                  child: Text('${items.length - visible.length} more doses'),
-                ),
-              ),
+      final groups = <String, List<DoseEvent>>{};
+      for (final dose in items) {
+        groups.putIfAbsent(dose.scheduledTime, () => []).add(dose);
+      }
+      final taken = items.where((dose) => dose.status == 'taken').length;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '$taken of ${items.length} taken',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(
+            value: taken / items.length,
+            minHeight: 10,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          for (final entry in groups.entries) ...[
+            const SizedBox(height: 16),
+            _group(context, entry.key, entry.value),
           ],
-        ),
+        ],
       );
     },
   );
+
+  Widget _group(BuildContext context, String time, List<DoseEvent> items) {
+    final theme = Theme.of(context);
+    final pending = items.where((dose) => dose.status == 'scheduled').toList();
+    final due =
+        pending.isNotEmpty &&
+        !pending.first.scheduledAt
+            .subtract(_earlyWindow)
+            .isAfter(DateTime.now());
+    return Card(
+      key: Key('home-group-$time'),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+            child: Text(
+              '${_partOfDay(time)} · ${_timeLabel(context, time)}',
+              style: theme.textTheme.headlineSmall,
+            ),
+          ),
+          for (final dose in items) _DoseTile(dose: dose, onTap: onOpenDose),
+          if (due)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+              child: FilledButton.icon(
+                key: Key('home-take-$time'),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(64),
+                  textStyle: theme.textTheme.titleLarge,
+                ),
+                onPressed: saving ? null : () => onTake(pending),
+                icon: const Icon(Icons.check, size: 28),
+                label: Text(
+                  pending.length == 1 ? 'I took it' : 'I took them all',
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class _DoseTile extends StatelessWidget {
@@ -282,24 +376,21 @@ class _DoseTile extends StatelessWidget {
     return ListTile(
       key: Key('home-dose-${dose.id}'),
       onTap: () => onTap(dose),
-      leading: CircleAvatar(
-        backgroundColor: theme.colorScheme.secondaryContainer,
-        child: Icon(
-          _statusIcon(dose.status),
-          color: _statusColor(context, dose.status),
-        ),
+      leading: Icon(
+        _statusIcon(dose.status),
+        size: 32,
+        color: _statusColor(context, dose.status),
       ),
       title: Text(
         dose.medicationName,
+        style: theme.textTheme.titleLarge,
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
       ),
       subtitle: Text(
-        '${_timeLabel(context, dose.scheduledTime)} · '
         '${dose.quantity} ${dose.unit}'
-        '${actualTime == null ? '' : '\nTaken at ${_clockTime(context, actualTime)}'}',
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
+        '${actualTime == null ? '' : ' · Taken at ${_clockTime(context, actualTime)}'}',
+        style: theme.textTheme.titleMedium,
       ),
       trailing: StatusPill(
         label: _statusLabel(dose.status),
@@ -308,126 +399,6 @@ class _DoseTile extends StatelessWidget {
       ),
     );
   }
-}
-
-class _AdherenceSummary extends StatelessWidget {
-  const _AdherenceSummary({required this.doses});
-
-  final AsyncValue<List<DoseEvent>> doses;
-
-  @override
-  Widget build(BuildContext context) => doses.when(
-    loading: () => const _LoadingCard(label: 'Loading dose progress'),
-    error: (error, _) => const SizedBox.shrink(),
-    data: (items) {
-      final counts = <String, int>{
-        'Taken': items.where((dose) => dose.status == 'taken').length,
-        'Skipped': items.where((dose) => dose.status == 'skipped').length,
-        'Missed': items.where((dose) => dose.status == 'missed').length,
-        'Remaining': items.where((dose) => dose.status == 'scheduled').length,
-      };
-      return Wrap(
-        spacing: 8,
-        runSpacing: 0,
-        children: [
-          for (final entry in counts.entries)
-            _ProgressChip(label: entry.key, count: entry.value),
-        ],
-      );
-    },
-  );
-}
-
-class _ProgressChip extends StatelessWidget {
-  const _ProgressChip({required this.label, required this.count});
-
-  final String label;
-  final int count;
-
-  @override
-  Widget build(BuildContext context) => Chip(
-    avatar: Text('$count', style: Theme.of(context).textTheme.labelLarge),
-    label: Text(label),
-  );
-}
-
-class _ActiveMedicines extends StatelessWidget {
-  const _ActiveMedicines({
-    required this.medications,
-    required this.onRetry,
-    required this.onOpenMedicine,
-    required this.onMedicines,
-  });
-
-  final AsyncValue<List<Medication>> medications;
-  final VoidCallback onRetry;
-  final ValueChanged<Medication> onOpenMedicine;
-  final VoidCallback onMedicines;
-
-  @override
-  Widget build(BuildContext context) => medications.when(
-    loading: () => const _LoadingCard(label: 'Loading active medicines'),
-    error: (error, _) => _SectionError(
-      message: _errorMessage(error, 'Could not load active medicines.'),
-      onRetry: onRetry,
-    ),
-    data: (items) {
-      final active = items.where((item) => item.status == 'active').toList();
-      if (active.isEmpty) {
-        return Card(
-          child: const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text('No medicines added yet.'),
-          ),
-        );
-      }
-      final visible = active.take(4).toList();
-      return Card(
-        clipBehavior: Clip.antiAlias,
-        child: Column(
-          children: [
-            ListTile(
-              leading: const Icon(Icons.medication_outlined),
-              title: Text(
-                '${active.length} active ${active.length == 1 ? 'medicine' : 'medicines'}',
-              ),
-            ),
-            for (final medication in visible)
-              ListTile(
-                key: Key('home-medication-${medication.id}'),
-                onTap: () => onOpenMedicine(medication),
-                leading: const Icon(Icons.chevron_right),
-                title: Text(
-                  medication.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                subtitle: Text(
-                  [
-                        if (medication.strength?.isNotEmpty == true)
-                          medication.strength!,
-                        if (medication.frequency?.isNotEmpty == true)
-                          medication.frequency!,
-                      ].join(' · ').isEmpty
-                      ? 'No details added'
-                      : [
-                          if (medication.strength?.isNotEmpty == true)
-                            medication.strength!,
-                          if (medication.frequency?.isNotEmpty == true)
-                            medication.frequency!,
-                        ].join(' · '),
-                ),
-              ),
-            if (active.length > visible.length)
-              TextButton(
-                onPressed: onMedicines,
-                child: Text('${active.length - visible.length} more medicines'),
-              ),
-          ],
-        ),
-      );
-    },
-  );
 }
 
 class _LowStockSection extends StatelessWidget {
@@ -451,12 +422,7 @@ class _LowStockSection extends StatelessWidget {
       onRetry: onRetry,
     ),
     data: (items) {
-      if (items.isEmpty) {
-        return const _InformationCard(
-          icon: Icons.inventory_2_outlined,
-          message: 'No low-stock alerts. Medicines without stock data are not included.',
-        );
-      }
+      if (items.isEmpty) return const SizedBox.shrink();
       final visible = items.take(4).toList();
       return Card(
         clipBehavior: Clip.antiAlias,
@@ -493,85 +459,6 @@ class _LowStockSection extends StatelessWidget {
                 child: Text('${items.length - visible.length} more alerts'),
               ),
           ],
-        ),
-      );
-    },
-  );
-}
-
-class _SafetySummary extends StatelessWidget {
-  const _SafetySummary({
-    required this.safety,
-    required this.onRetry,
-    required this.onOpenSafety,
-  });
-
-  final AsyncValue<SafetyAssessment> safety;
-  final VoidCallback onRetry;
-  final VoidCallback onOpenSafety;
-
-  @override
-  Widget build(BuildContext context) => safety.when(
-    loading: () => const _LoadingCard(label: 'Loading safety summary'),
-    error: (error, _) => _SectionError(
-      message: _errorMessage(error, 'Safety information is unavailable.'),
-      onRetry: onRetry,
-    ),
-    data: (assessment) {
-      final colors = Theme.of(context).colorScheme;
-      final interactionStatus = _interactionStatus(
-        assessment.interactionStatus,
-      );
-      return Card(
-        color: colors.surfaceContainerHigh,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Assessment: ${_readable(assessment.assessmentStatus)}',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                assessment.findingCount == 0
-                    ? 'No findings returned. This is not medical clearance.'
-                    : '${assessment.findingCount} finding${assessment.findingCount == 1 ? '' : 's'} returned. '
-                          'Review details in the Safety dashboard.',
-              ),
-              if (assessment.unresolvedCount > 0) ...[
-                const SizedBox(height: 6),
-                Text(
-                  '${assessment.unresolvedCount} medication or allergy identity '
-                  '${assessment.unresolvedCount == 1 ? 'is' : 'are'} unresolved.',
-                ),
-              ],
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Icon(
-                    assessment.interactionStatus == 'unavailable'
-                        ? Icons.info_outline
-                        : Icons.fact_check_outlined,
-                    color: colors.tertiary,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(child: Text(interactionStatus)),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Align(
-                alignment: AlignmentDirectional.centerEnd,
-                child: TextButton.icon(
-                  onPressed: onOpenSafety,
-                  icon: const Icon(Icons.arrow_forward),
-                  label: const Text('Open Safety dashboard'),
-                ),
-              ),
-            ],
-          ),
         ),
       );
     },
@@ -635,28 +522,6 @@ class _SectionError extends StatelessWidget {
   );
 }
 
-class _InformationCard extends StatelessWidget {
-  const _InformationCard({required this.icon, required this.message});
-
-  final IconData icon;
-  final String message;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(15),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 20, color: Theme.of(context).colorScheme.tertiary),
-          const SizedBox(width: 10),
-          Expanded(child: Text(message)),
-        ],
-      ),
-    ),
-  );
-}
-
 String _todayLabel() {
   const weekdays = [
     'Monday',
@@ -690,6 +555,14 @@ String _greeting() {
   if (hour < 12) return 'Good morning';
   if (hour < 17) return 'Good afternoon';
   return 'Good evening';
+}
+
+String _partOfDay(String time) {
+  final hour = int.tryParse(time.split(':').first) ?? 0;
+  if (hour < 12) return 'Morning';
+  if (hour < 17) return 'Afternoon';
+  if (hour < 21) return 'Evening';
+  return 'Night';
 }
 
 String _timeLabel(BuildContext context, String value) {
@@ -742,14 +615,6 @@ String _stockDescription(MedicationStock stock) {
       ? 'Stock details are not available.'
       : details.join(' · ');
 }
-
-String _interactionStatus(String status) => switch (status) {
-  'unavailable' => 'Interactions could not be verified.',
-  'unresolved' => 'Interaction check incomplete; identities unresolved.',
-  'records_found' => 'Interaction records found. Review Safety for details.',
-  'no_verified_record' => 'No verified record found; safety is not confirmed.',
-  _ => 'Interaction check status: ${_readable(status)}',
-};
 
 String _readable(String value) => value
     .split('_')

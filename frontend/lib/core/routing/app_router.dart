@@ -215,7 +215,7 @@ class AppNavigationShell extends StatelessWidget {
   final StatefulNavigationShell navigationShell;
 
   static const _destinations = [
-    _NavigationDestination('Home', Icons.home_outlined, Icons.home),
+    _NavigationDestination('Home', Icons.today_outlined, Icons.today),
     _NavigationDestination(
       'My Medicines',
       Icons.medication_outlined,
@@ -270,24 +270,63 @@ class AppNavigationShell extends StatelessWidget {
           ),
         );
       }
+      // Phones show three large targets; the rest sit behind "More".
       return Scaffold(
         body: navigationShell,
         bottomNavigationBar: NavigationBar(
-          selectedIndex: navigationShell.currentIndex,
-          onDestinationSelected: _goToBranch,
+          height: 80,
+          selectedIndex: navigationShell.currentIndex < _primaryCount
+              ? navigationShell.currentIndex
+              : _primaryCount,
+          onDestinationSelected: (index) =>
+              index < _primaryCount ? _goToBranch(index) : _showMore(context),
           destinations: [
-            for (final item in _destinations)
+            for (final item in _destinations.take(_primaryCount))
               NavigationDestination(
                 key: Key('nav-${item.label}'),
                 icon: Icon(item.icon),
                 selectedIcon: Icon(item.selectedIcon),
                 label: item.label,
               ),
+            const NavigationDestination(
+              key: Key('nav-More'),
+              icon: Icon(Icons.more_horiz),
+              label: 'More',
+            ),
           ],
         ),
       );
     },
   );
+
+  static const _primaryCount = 2;
+
+  void _showMore(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = _primaryCount; i < _destinations.length; i++)
+              ListTile(
+                key: Key('nav-${_destinations[i].label}'),
+                leading: Icon(_destinations[i].icon, size: 32),
+                title: Text(
+                  _destinations[i].label,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                minTileHeight: 64,
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _goToBranch(i);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   void _goToBranch(int index) {
     navigationShell.goBranch(
