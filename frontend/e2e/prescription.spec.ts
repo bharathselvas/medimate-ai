@@ -33,7 +33,6 @@ test("reviewed prescription creates schedules and updates dashboard without dupl
   await expect(page.getByText("Synthetic reviewed medicine").first()).toBeVisible();
   await page.reload();
   await expect(page.getByText("Synthetic reviewed medicine").first()).toBeVisible();
-  await page.getByRole("link", { name: "Today’s schedule", exact: true }).click();
   await page.getByRole("button", { name: "Taken", exact: true }).click();
   await expect(page.locator(".timeline .badge")).toHaveText("Taken");
   await page.getByRole("link", { name: "Settings", exact: true }).click();

@@ -22,7 +22,6 @@ test("new account can navigate all workspaces and save profile and consent", asy
   ).toBeVisible();
   for (const name of [
     "Medicines",
-    "Today’s schedule",
     "Stock",
     "Prescription scan",
     "AI assistant",
@@ -31,7 +30,7 @@ test("new account can navigate all workspaces and save profile and consent", asy
     "Profile",
     "Settings",
   ]) {
-    await page.getByRole("link", { name, exact: true }).click();
+    await page.getByRole("navigation").getByRole("link", { name, exact: true }).click();
     await expect(page.locator("h1")).toBeVisible();
   }
   await page.getByRole("button", { name: "Save settings" }).click();
@@ -75,7 +74,7 @@ test("medicine schedule and stock remain connected", async ({ page }) => {
   await expect(page.locator(".stock-number")).toContainText("5");
   await page.getByRole("button", { name: "Close", exact: true }).click();
   await page
-    .getByRole("link", { name: "Today’s schedule", exact: true })
+    .getByRole("link", { name: "Dashboard", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Create schedule", exact: true })
@@ -95,14 +94,14 @@ test("medicine schedule and stock remain connected", async ({ page }) => {
   await page.getByRole("link", { name: "Stock", exact: true }).click();
   await expect(page.locator(".stock-number")).toContainText("4");
   await page
-    .getByRole("link", { name: "Today’s schedule", exact: true })
+    .getByRole("link", { name: "Dashboard", exact: true })
     .click();
   await page.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(page.locator(".timeline .badge")).toHaveText("Skipped");
   await page.getByRole("link", { name: "Stock", exact: true }).click();
   await expect(page.locator(".stock-number")).toContainText("5");
 
-  await page.getByRole("link", { name: "Today’s schedule", exact: true }).click();
+  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
   const savedSchedule = page.locator(".schedule-row").filter({ hasText: "Test medicine" });
   await savedSchedule.getByRole("button", { name: "Edit" }).click();
   await page.getByLabel("Time", { exact: true }).fill("23:59");
@@ -110,9 +109,17 @@ test("medicine schedule and stock remain connected", async ({ page }) => {
   await expect(savedSchedule).toContainText("23:59");
 
   await page.getByRole("link", { name: "Medicines", exact: true }).click();
+  const medCard = page.locator(".med-card").filter({ hasText: "Test medicine" });
+  await expect(medCard).toContainText("23:59");
+  await medCard.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect(page.getByLabel("Schedule time 1")).toHaveValue("23:59");
+  await page.getByLabel("Schedule time 1").fill("22:30");
+  await page.getByRole("button", { name: "Save medicine", exact: true }).click();
+  await expect(medCard).toContainText("22:30");
+
   await page.getByRole("button", { name: "Discontinue", exact: true }).click();
-  await expect(page.locator(".med-card").filter({ hasText: "Test medicine" }).getByText("discontinued", { exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Today’s schedule", exact: true }).click();
+  await expect(medCard.getByText("discontinued", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
   await expect(page.locator(".timeline")).toContainText("Skipped");
   await expect(page.locator(".timeline .dose-row")).toHaveCount(1);
   await expect(savedSchedule).toContainText("Medicine paused");

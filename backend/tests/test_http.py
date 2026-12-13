@@ -42,3 +42,39 @@ def test_http_account_and_medication_isolation():
     try:asyncio.run(run())
     finally:
         app.dependency_overrides.clear();main.SessionLocal=original;engine.dispose()
+
+def test_http_notifications_scoping_and_dose_action():
+    from datetime import datetime, timezone
+    from app import notifications as n
+    engine=create_engine('sqlite://',connect_args={'check_same_thread':False},poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    from app import main
+    original=main.SessionLocal
+    main.SessionLocal=lambda:Session(engine,expire_on_commit=False)
+    def database():
+        with Session(engine,expire_on_commit=False) as session:yield session
+    app.dependency_overrides[db]=database
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),base_url='http://test') as client:
+            assert (await client.get('/api/notifications/preferences')).status_code==401
+            assert (await client.post('/api/auth/register',json={'email':'notif1@example.test','password':'test-password'})).status_code==200
+            prefs=await client.get('/api/notifications/preferences')
+            assert prefs.status_code==200 and prefs.json()['vapid_public_key']
+            updated=await client.put('/api/notifications/preferences',json={'enabled':True,'lead_minutes':10,'ntfy_enabled':True,'ntfy_topic':'medimate-http-test','ntfy_token':'secret'})
+            assert updated.status_code==200 and updated.json()['has_ntfy_token'] is True and 'secret' not in updated.text
+            sub=await client.post('/api/notifications/subscriptions',json={'endpoint':'https://push.example.test/http-1','keys':{'p256dh':'p','auth':'a'},'device_label':'Watch'})
+            assert sub.status_code==200
+            sub_id=sub.json()['id']
+            med=await client.post('/api/medications',json={'name':'Aspirin','strength':'75 mg','dose_quantity':1,'start_date':'2026-12-10'})
+            med_id=med.json()['id']
+            with Session(engine,expire_on_commit=False) as s:
+                user_id=main.DoseEvent(user_id=1,medication_id=med_id,scheduled_at=datetime.now(timezone.utc),status='overdue')
+                s.add(user_id);s.commit();dose_id=user_id.id
+            tok=n.create_dose_action_token(main,1,dose_id,'taken')
+            acted=await client.post(f'/api/notifications/dose-action?token={tok}')
+            assert acted.status_code==200 and acted.json()['dose']['status']=='taken'
+            assert (await client.post('/api/auth/register',json={'email':'notif2@example.test','password':'test-password'})).status_code==200
+            assert (await client.delete(f'/api/notifications/subscriptions/{sub_id}')).status_code==404
+    try:asyncio.run(run())
+    finally:
+        app.dependency_overrides.clear();main.SessionLocal=original;engine.dispose()

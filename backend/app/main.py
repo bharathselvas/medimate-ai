@@ -5,6 +5,7 @@ for a local single-user presentation; set DATABASE_URL to PostgreSQL in hosting.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import base64
@@ -12,9 +13,11 @@ import json
 import os
 import re
 import shutil
+import sys
 import time as sleep_time
 import uuid
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Literal
@@ -52,7 +55,11 @@ if MISSED_DOSE_GRACE_MINUTES < 0:
     raise RuntimeError("MISSED_DOSE_GRACE_MINUTES must be zero or greater")
 
 def stable_database_url(value: str) -> str:
-    """Anchor relative SQLite paths to backend/, independent of process cwd."""
+    """Anchor relative SQLite paths to backend/ and normalize Postgres driver URLs."""
+    if value.startswith("postgres://"):
+        value = "postgresql+psycopg://" + value[len("postgres://"):]
+    elif value.startswith("postgresql://"):
+        value = "postgresql+psycopg://" + value[len("postgresql://"):]
     from sqlalchemy.engine import make_url
     url = make_url(value)
     if url.drivername.startswith("sqlite") and url.database not in (None, "", ":memory:"):
@@ -60,7 +67,7 @@ def stable_database_url(value: str) -> str:
         if not path.is_absolute():
             path = BACKEND_DIR / path
         path.parent.mkdir(parents=True, exist_ok=True)
-        url = url.set(database=str(path.resolve()))
+        url = url.set(database=path.resolve().as_posix())
     return url.render_as_string(hide_password=False)
 
 DATABASE_URL = stable_database_url(os.getenv("DATABASE_URL", "sqlite:///./data/medimate.db"))
@@ -125,6 +132,7 @@ class Medication(Owned):
     strength: Mapped[str] = mapped_column(String(80)); dosage_form: Mapped[str] = mapped_column(String(80), default="Tablet")
     route: Mapped[str] = mapped_column(String(80), default="Oral"); dose_quantity: Mapped[float] = mapped_column(Float)
     dose_unit: Mapped[str] = mapped_column(String(60), default="tablet"); frequency: Mapped[str] = mapped_column(String(160), default="")
+    meal_timing: Mapped[str] = mapped_column(String(40), default="")
     instructions: Mapped[str] = mapped_column(Text, default=""); start_date: Mapped[date] = mapped_column(Date)
     end_date: Mapped[date | None] = mapped_column(Date); status: Mapped[str] = mapped_column(String(24), default="active", index=True)
     prescriber: Mapped[str] = mapped_column(String(180), default=""); low_stock_threshold: Mapped[float | None] = mapped_column(Float)
@@ -158,6 +166,42 @@ class KnowledgeDocument(Owned):
     __tablename__ = "knowledge_documents"; title: Mapped[str] = mapped_column(String(220)); content: Mapped[str] = mapped_column(Text); kind: Mapped[str] = mapped_column(String(16)); checksum: Mapped[str] = mapped_column(String(64))
 class ConsentPreference(Owned):
     __tablename__ = "consent_preferences"; personal_context: Mapped[bool] = mapped_column(Boolean, default=False); categories: Mapped[str] = mapped_column(Text, default="medications,allergies,conditions,schedule,doses,knowledge")
+class NotificationPreference(Owned):
+    __tablename__ = "notification_preferences"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    due_reminders: Mapped[bool] = mapped_column(Boolean, default=True)
+    overdue_reminders: Mapped[bool] = mapped_column(Boolean, default=True)
+    missed_reminders: Mapped[bool] = mapped_column(Boolean, default=True)
+    low_stock_reminders: Mapped[bool] = mapped_column(Boolean, default=True)
+    lead_minutes: Mapped[int] = mapped_column(Integer, default=0)
+    quiet_hours_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    quiet_start: Mapped[str] = mapped_column(String(5), default="22:00")
+    quiet_end: Mapped[str] = mapped_column(String(5), default="07:00")
+    ntfy_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    ntfy_server_url: Mapped[str] = mapped_column(String(255), default="https://ntfy.sh")
+    ntfy_topic: Mapped[str] = mapped_column(String(80), default="")
+    ntfy_token: Mapped[str] = mapped_column(String(255), default="")
+    public_base_url: Mapped[str] = mapped_column(String(255), default="")
+class PushSubscription(Owned):
+    __tablename__ = "push_subscriptions"
+    endpoint: Mapped[str] = mapped_column(String(600), unique=True, index=True)
+    p256dh: Mapped[str] = mapped_column(String(255))
+    auth: Mapped[str] = mapped_column(String(120))
+    device_label: Mapped[str] = mapped_column(String(120), default="Phone or browser")
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+class NotificationDelivery(Owned):
+    __tablename__ = "notification_deliveries"
+    kind: Mapped[str] = mapped_column(String(24))
+    target_type: Mapped[str] = mapped_column(String(24))
+    target_id: Mapped[int] = mapped_column(Integer, default=0)
+    dedupe_key: Mapped[str] = mapped_column(String(160), unique=True, index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(String(500))
+    channel: Mapped[str] = mapped_column(String(64), default="")
+    status: Mapped[str] = mapped_column(String(24), default="sent")
+    detail: Mapped[str] = mapped_column(String(300), default="")
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=NOW, index=True)
 
 class RegisterIn(BaseModel):
     email: str = Field(min_length=3,max_length=255); password: str = Field(min_length=8, max_length=128); full_name: str = Field(default="", max_length=120)
@@ -192,7 +236,7 @@ class NamedIn(BaseModel):
             raise ValueError("Name cannot be blank")
         return value
 class MedicationIn(BaseModel):
-    name: str = Field(min_length=1,max_length=180); generic_name: str=""; strength: str=Field(min_length=1,max_length=80); dosage_form: str="Tablet"; route: str="Oral"; dose_quantity: float=Field(gt=0,allow_inf_nan=False); dose_unit: str="tablet"; frequency: str=""; instructions: str=""; start_date: date; end_date: date|None=None; status: Literal["active","paused","completed","discontinued"]="active"; prescriber: str=""; low_stock_threshold: float|None=Field(default=None,ge=0)
+    name: str = Field(min_length=1,max_length=180); generic_name: str=""; strength: str=Field(min_length=1,max_length=80); dosage_form: str="Tablet"; route: str="Oral"; dose_quantity: float=Field(gt=0,allow_inf_nan=False); dose_unit: str="tablet"; frequency: str=""; meal_timing: str=Field(default="",max_length=40); instructions: str=""; start_date: date; end_date: date|None=None; status: Literal["active","paused","completed","discontinued"]="active"; prescriber: str=""; low_stock_threshold: float|None=Field(default=None,ge=0)
     @field_validator("end_date")
     @classmethod
     def valid_end(cls,v,info):
@@ -268,11 +312,11 @@ PRESCRIPTION_EXTRACTION_SCHEMA = {
                     "name": {"type": "string"}, "generic_name": {"type": "string"},
                     "strength": {"type": "string"}, "dosage_form": {"type": "string"},
                     "route": {"type": "string"}, "dose_quantity": {"type": "string"},
-                    "dose_unit": {"type": "string"}, "frequency": {"type": "string"},
+                    "dose_unit": {"type": "string"}, "frequency": {"type": "string"}, "meal_timing": {"type": "string"},
                     "instructions": {"type": "string"}, "timing": {"type": "string"}, "duration": {"type": "string"}, "start_date": {"type": "string"}, "end_date": {"type": "string"}, "source_text": {"type": "string"}, "confidence": {"type": "string"},
                     "uncertainty": {"type": "string"},
                 },
-                "required": ["name", "generic_name", "strength", "dosage_form", "route", "dose_quantity", "dose_unit", "frequency", "instructions", "timing", "duration", "start_date", "end_date", "source_text", "confidence", "uncertainty"],
+                "required": ["name", "generic_name", "strength", "dosage_form", "route", "dose_quantity", "dose_unit", "frequency", "meal_timing", "instructions", "timing", "duration", "start_date", "end_date", "source_text", "confidence", "uncertainty"],
             },
         },
         "warnings": {"type": "array", "items": {"type": "string"}},
@@ -308,8 +352,8 @@ def current_user(request:Request, credentials: Annotated[HTTPAuthorizationCreden
     if not user: raise HTTPException(401,"Invalid session")
     return user
 UserDep=Annotated[User,Depends(current_user)]
-def token(user:User):
-    body=b64(json.dumps({"sub":str(user.id),"nonce":uuid.uuid4().hex,"exp":(datetime.now(UTC)+timedelta(hours=12)).timestamp()},separators=(",",":")).encode()).decode()
+def token(user:User, hours:int=12):
+    body=b64(json.dumps({"sub":str(user.id),"nonce":uuid.uuid4().hex,"exp":(datetime.now(UTC)+timedelta(hours=hours)).timestamp()},separators=(",",":")).encode()).decode()
     return body+"."+b64(hmac.new(JWT_SECRET.encode(),body.encode(),hashlib.sha256).digest()).decode()
 def session_response(response:Response,user:User):
     value=token(user)
@@ -369,47 +413,90 @@ def reconcile_dose_lifecycle(s: Session, user: User, now: datetime | None = None
     )
 
 def ensure_phase1_sqlite_columns(db_engine) -> None:
-    """Apply safe additive compatibility changes for existing SQLite installs."""
-    if not db_engine.dialect.name == "sqlite":
-        return
+    """Apply safe additive compatibility changes for existing SQLite and Postgres installs."""
     inspector = inspect(db_engine)
-    if "stock_transactions" not in inspector.get_table_names():
-        return
-    columns = {column["name"] for column in inspector.get_columns("stock_transactions")}
+    tables = set(inspector.get_table_names())
     with db_engine.begin() as connection:
-        if "unit" not in columns:
-            connection.exec_driver_sql("ALTER TABLE stock_transactions ADD COLUMN unit VARCHAR(60) NOT NULL DEFAULT ''")
-        if "dose_event_id" not in columns:
-            connection.exec_driver_sql("ALTER TABLE stock_transactions ADD COLUMN dose_event_id INTEGER")
-        connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_stock_transactions_dose_event_id ON stock_transactions (dose_event_id)")
+        if db_engine.dialect.name == "sqlite" and "stock_transactions" in tables:
+            columns = {column["name"] for column in inspector.get_columns("stock_transactions")}
+            if "unit" not in columns:
+                connection.exec_driver_sql("ALTER TABLE stock_transactions ADD COLUMN unit VARCHAR(60) NOT NULL DEFAULT ''")
+            if "dose_event_id" not in columns:
+                connection.exec_driver_sql("ALTER TABLE stock_transactions ADD COLUMN dose_event_id INTEGER")
+            connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_stock_transactions_dose_event_id ON stock_transactions (dose_event_id)")
+        if "medications" in tables:
+            med_columns = {column["name"] for column in inspector.get_columns("medications")}
+            if "meal_timing" not in med_columns:
+                connection.exec_driver_sql("ALTER TABLE medications ADD COLUMN meal_timing VARCHAR(40) NOT NULL DEFAULT ''")
 def schedule_dates(schedule:MedicationSchedule, start:date, end:date):
     days=set(int(x) for x in schedule.weekday_values.split(",") if x) if schedule.weekday_values else set()
     while start<=end:
         if start>=schedule.start_date and (not schedule.end_date or start<=schedule.end_date) and (schedule.recurrence=="daily" or schedule.recurrence=="one_time" and start==schedule.start_date or schedule.recurrence=="weekdays" and start.weekday() in days): yield start
         start+=timedelta(days=1)
-def reconcile_schedule(s:Session,schedule:MedicationSchedule,user:User,days=45,replace_future=True):
-    now=NOW()
+def reconcile_schedule(s:Session,schedule:MedicationSchedule,user:User,days=45,replace_future=True,med:Medication|None=None,zone:ZoneInfo|None=None,existing_times:set[datetime]|None=None,now:datetime|None=None):
+    now=now or NOW()
     if replace_future:s.query(DoseEvent).filter(DoseEvent.schedule_id==schedule.id,DoseEvent.user_id==user.id,DoseEvent.scheduled_at>now,((DoseEvent.status=="upcoming") | (DoseEvent.status.in_(("overdue","missed")) & (DoseEvent.recorded_at.is_(None))))).delete(synchronize_session="fetch")
-    med=owned(s,Medication,schedule.medication_id,user)
+    med=med or owned(s,Medication,schedule.medication_id,user)
     if not schedule.active or med.status!="active":return
-    local_now=now.astimezone(tz_for(s,user)).date(); finish=min(schedule.end_date or (local_now+timedelta(days=days)),med.end_date or (local_now+timedelta(days=days)),local_now+timedelta(days=days))
+    zone=zone or tz_for(s,user)
+    local_now=now.astimezone(zone).date(); start_day=max(local_now,schedule.start_date,med.start_date)
+    finish=min(schedule.end_date or (local_now+timedelta(days=days)),med.end_date or (local_now+timedelta(days=days)),local_now+timedelta(days=days))
+    if start_day>finish:return
     h,m=map(int,schedule.local_time.split(":"))
-    for day in schedule_dates(schedule,max(local_now,schedule.start_date,med.start_date),finish):
+    window_start=datetime.combine(start_day,time.min,zone).astimezone(UTC)-timedelta(days=1)
+    if existing_times is None:
+        existing_times={(dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)) for dt in s.scalars(select(DoseEvent.scheduled_at).where(DoseEvent.schedule_id==schedule.id,DoseEvent.scheduled_at>=window_start)).all()}
+    to_add=[]
+    for day in schedule_dates(schedule,start_day,finish):
         # Ambiguous fall-back wall times use the earlier UTC occurrence; nonexistent times move forward by zone conversion.
-        at=resolve_local_datetime(day,time(h,m),tz_for(s,user))
-        if not s.scalar(select(DoseEvent).where(DoseEvent.schedule_id==schedule.id,DoseEvent.scheduled_at==at)):
-            try:
+        at=resolve_local_datetime(day,time(h,m),zone)
+        if at not in existing_times:
+            existing_times.add(at)
+            to_add.append(DoseEvent(user_id=user.id,medication_id=schedule.medication_id,schedule_id=schedule.id,scheduled_at=at))
+    if not to_add:return
+    try:
+        with s.begin_nested():
+            s.add_all(to_add);s.flush()
+    except IntegrityError:
+        for ev in to_add:
+            if not s.scalar(select(DoseEvent).where(DoseEvent.schedule_id==schedule.id,DoseEvent.scheduled_at==ev.scheduled_at)):
                 with s.begin_nested():
-                    s.add(DoseEvent(user_id=user.id,medication_id=schedule.medication_id,schedule_id=schedule.id,scheduled_at=at));s.flush()
-            except IntegrityError:
-                # Another request may have extended this same schedule.
-                if not s.scalar(select(DoseEvent).where(DoseEvent.schedule_id==schedule.id,DoseEvent.scheduled_at==at)):raise
+                    s.add(DoseEvent(user_id=ev.user_id,medication_id=ev.medication_id,schedule_id=ev.schedule_id,scheduled_at=ev.scheduled_at));s.flush()
 
-app=FastAPI(title="MediMate AI Web API",version="1.0.0")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    startup()
+    poll_seconds = max(1, int(os.getenv("REMINDER_POLL_SECONDS", "30")))
+    stop_event = asyncio.Event()
+    async def _reminder_worker():
+        from app import notifications
+        while not stop_event.is_set():
+            try:
+                await asyncio.to_thread(notifications.dispatch_all_users, sys.modules[__name__])
+            except Exception:
+                pass
+            try:
+                now = datetime.now(UTC)
+                to_next_minute = 60.15 - (now.second + now.microsecond / 1_000_000)
+                wait_for_s = min(poll_seconds, max(0.5, to_next_minute))
+                await asyncio.wait_for(stop_event.wait(), timeout=wait_for_s)
+            except asyncio.TimeoutError:
+                pass
+    task = asyncio.create_task(_reminder_worker())
+    try:
+        yield
+    finally:
+        stop_event.set()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+app=FastAPI(title="MediMate AI Web API",version="1.0.0",lifespan=lifespan)
 # Keep the development client usable when Vite is started on an alternate port.
 # Production deployments should set the explicit CORS_ORIGINS environment value.
 app.add_middleware(CORSMiddleware,allow_origins=os.getenv("CORS_ORIGINS","http://localhost:5174").split(","),allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
-@app.on_event("startup")
 def startup():
     (BACKEND_DIR / "data").mkdir(exist_ok=True); UPLOAD_DIR.mkdir(parents=True,exist_ok=True); Base.metadata.create_all(engine)
     ensure_phase1_sqlite_columns(engine)
@@ -417,16 +504,45 @@ def startup():
         s=SessionLocal()
         try:
             if not s.scalar(select(User).where(User.email=="demo@medimate.local")):
-                u=User(email="demo@medimate.local",password_hash=password_hash("DemoOnly!2026")); u.profile=Profile(full_name="Maya Rao",timezone="Asia/Kolkata",is_demo=True); s.add(u); s.flush()
-                meds=[Medication(user_id=u.id,name="Metformin",generic_name="metformin",strength="500 mg",dose_quantity=1,dose_unit="tablet",frequency="Twice daily",instructions="Take with food",start_date=date.today()-timedelta(days=20),low_stock_threshold=10),Medication(user_id=u.id,name="Vitamin D3",generic_name="cholecalciferol",strength="1000 IU",dosage_form="Capsule",dose_quantity=1,dose_unit="capsule",frequency="Daily",instructions="",start_date=date.today()-timedelta(days=10),low_stock_threshold=7)]
-                s.add_all(meds);s.flush(); s.add_all([Allergy(user_id=u.id,name="Penicillin",reaction="Rash"),Condition(user_id=u.id,name="Type 2 diabetes",notes="Demo record")]);
-                for med,times in [(meds[0],["08:00","20:00"]),(meds[1],["09:00"])]:
-                    for stamp in times:
-                        sch=MedicationSchedule(user_id=u.id,medication_id=med.id,recurrence="daily",local_time=stamp,start_date=date.today()-timedelta(days=20));s.add(sch);s.flush();reconcile_schedule(s,sch,u)
-                    s.add(StockTransaction(user_id=u.id,medication_id=med.id,quantity=med.low_stock_threshold+25,transaction_type="addition",note="Demo starting balance",unit=med.dose_unit))
-                # Sample data only, so personalised answers are on to show the assistant working end to end.
-                s.add(ConsentPreference(user_id=u.id,personal_context=True,categories="profile,medications,allergies,conditions,schedule,doses,knowledge")); s.commit()
+                seed_demo_account(s)
         finally:s.close()
+
+def seed_demo_account(s:Session):
+    """Create a realistic sample patient: daily schedule, dose history, stock, allergies and safety warnings."""
+    zone=ZoneInfo("Asia/Kolkata"); now=NOW(); today=now.astimezone(zone).date()
+    u=User(email="demo@medimate.local",password_hash=password_hash("DemoOnly!2026"))
+    u.profile=Profile(full_name="Maya Rao",date_of_birth=date(1972,5,14),timezone="Asia/Kolkata",is_demo=True); s.add(u); s.flush()
+    endo="Dr. Anita Menon (Endocrinologist)"; cardio="Dr. Rajesh Iyer (Cardiologist)"
+    # (medicine fields, schedule times, weekdays or None for daily, stock added, record past doses, skipped/missed history)
+    plan=[
+        (dict(name="Thyronorm 50",generic_name="levothyroxine",strength="50 mcg",dose_quantity=1,dose_unit="tablet",frequency="Once daily, before breakfast",instructions="Take on an empty stomach with a full glass of water, 30-60 minutes before breakfast. Keep 4 hours apart from calcium or iron supplements.",start_date=today-timedelta(days=400),prescriber=endo,low_stock_threshold=10),["06:30"],None,60,True,{}),
+        (dict(name="Glycomet 500",generic_name="metformin",strength="500 mg",dose_quantity=1,dose_unit="tablet",frequency="Twice daily with meals",instructions="Take with breakfast and dinner to reduce stomach upset. Do not crush.",start_date=today-timedelta(days=700),prescriber=endo,low_stock_threshold=14),["08:00","20:00"],None,90,True,{(3,"20:00"):("skipped","Ate out late, skipped evening dose")}),
+        (dict(name="Telma 40",generic_name="telmisartan",strength="40 mg",dose_quantity=1,dose_unit="tablet",frequency="Once daily in the morning",instructions="Check blood pressure at home every week. Stand up slowly if you feel dizzy.",start_date=today-timedelta(days=500),prescriber=cardio,low_stock_threshold=7),["09:00"],None,30,True,{}),
+        (dict(name="Ecosprin 75",generic_name="aspirin",strength="75 mg",dose_quantity=1,dose_unit="tablet",frequency="Once daily after lunch",instructions="Take after food. Do not stop without asking your cardiologist (coronary stent).",start_date=today-timedelta(days=900),prescriber=cardio,low_stock_threshold=10),["13:30"],None,45,True,{}),
+        (dict(name="Atorva 10",generic_name="atorvastatin",strength="10 mg",dose_quantity=1,dose_unit="tablet",frequency="Once daily at bedtime",instructions="Take at night. Report unexplained muscle pain or weakness to your doctor.",start_date=today-timedelta(days=600),prescriber=cardio,low_stock_threshold=10),["21:30"],None,16,True,{(5,"21:30"):("missed","")}),
+        (dict(name="Uprise-D3 60K",generic_name="cholecalciferol",strength="60000 IU",dosage_form="Capsule",dose_quantity=1,dose_unit="capsule",frequency="Once weekly on Sunday",instructions="Take with milk or a meal containing fat. 8-week course for vitamin D deficiency.",start_date=today-timedelta(days=21),end_date=today+timedelta(days=35),prescriber=endo,low_stock_threshold=2),["10:00"],[6],8,True,{}),
+        (dict(name="Mox 500",generic_name="amoxicillin",strength="500 mg",dosage_form="Capsule",dose_quantity=1,dose_unit="capsule",frequency="Three times daily for 5 days",instructions="Prescribed after a tooth extraction. CHECK WITH DOCTOR: recorded amoxicillin allergy.",start_date=today,end_date=today+timedelta(days=4),prescriber="Dr. Kavitha Rao (Dentist)",low_stock_threshold=3),["08:00","14:00","22:00"],None,15,False,{}),
+        (dict(name="Dolo 650",generic_name="paracetamol",strength="650 mg",dose_quantity=1,dose_unit="tablet",frequency="As needed for fever or pain",instructions="Only if needed, at least 6 hours apart. Maximum 3 tablets in 24 hours.",start_date=today-timedelta(days=30),prescriber="Dr. Kavitha Rao (Dentist)",low_stock_threshold=5),[],None,10,False,{}),
+        (dict(name="Crocin Advance",generic_name="paracetamol",strength="500 mg",dose_quantity=1,dose_unit="tablet",frequency="As needed for headache",instructions="Bought over the counter. Contains the same ingredient as Dolo 650: do not take both.",start_date=today-timedelta(days=60),low_stock_threshold=4),[],None,12,False,{}),
+    ]
+    for fields,times,weekdays,stock,history,exceptions in plan:
+        med=Medication(user_id=u.id,**fields); s.add(med); s.flush()
+        s.add(StockTransaction(user_id=u.id,medication_id=med.id,quantity=stock,transaction_type="addition",note="Pharmacy purchase",unit=med.dose_unit))
+        for stamp in times:
+            sch=MedicationSchedule(user_id=u.id,medication_id=med.id,recurrence="weekdays" if weekdays else "daily",weekday_values=",".join(map(str,weekdays or [])),local_time=stamp,start_date=med.start_date,end_date=med.end_date); s.add(sch); s.flush()
+            h,m=map(int,stamp.split(":"))
+            # Last 7 days plus today's doses already due are recorded as a realistic history.
+            for day in (schedule_dates(sch,today-timedelta(days=7),today) if history else []):
+                at=resolve_local_datetime(day,time(h,m),zone)
+                if at>now: continue
+                n=(today-day).days; status,note=exceptions.get((n,stamp),("taken",""))
+                e=DoseEvent(user_id=u.id,medication_id=med.id,schedule_id=sch.id,scheduled_at=at,status=status,note=note,recorded_at=at+timedelta(minutes=7+n) if status!="missed" else None); s.add(e); s.flush()
+                if status=="taken": s.add(StockTransaction(user_id=u.id,medication_id=med.id,quantity=med.dose_quantity,transaction_type="dose_deduction",note=f"Dose event {e.id}",unit=med.dose_unit,dose_event_id=e.id))
+            reconcile_schedule(s,sch,u)
+    s.add_all([Allergy(user_id=u.id,name="Amoxicillin",reaction="Hives and facial swelling (2018)"),Allergy(user_id=u.id,name="Sulfonamide antibiotics",reaction="Widespread skin rash"),Allergy(user_id=u.id,name="Peanuts",reaction="Throat tightness; carries an antihistamine")])
+    s.add_all([Condition(user_id=u.id,name="Type 2 diabetes",notes="Diagnosed 2019. Last HbA1c 7.1% (October 2026)."),Condition(user_id=u.id,name="Hypertension",notes="Home readings around 132/84. Target below 130/80."),Condition(user_id=u.id,name="Hypothyroidism",notes="TSH 2.8 mIU/L (September 2026)."),Condition(user_id=u.id,name="Dyslipidemia",notes="LDL 118 mg/dL; on a statin."),Condition(user_id=u.id,name="Coronary artery disease",notes="Stent placed in 2023; on daily aspirin."),Condition(user_id=u.id,name="Vitamin D deficiency",notes="25-OH vitamin D 14 ng/mL; weekly supplement course.")])
+    # Sample data only, so personalised answers are on to show the assistant working end to end.
+    s.add(ConsentPreference(user_id=u.id,personal_context=True,categories="profile,medications,allergies,conditions,schedule,doses,stock,knowledge")); s.commit()
 @app.get("/health")
 def health(): return {"status":"ok","service":"MediMate AI Web API","demo_mode":DEMO_MODE}
 
@@ -449,10 +565,19 @@ def demo(response:Response,s:DB):
 @app.post("/api/auth/logout")
 def logout(request:Request,response:Response,s:DB):
     raw=request.cookies.get("medimate_session")
-    if raw:
-        digest=hashlib.sha256(raw.encode()).hexdigest()
-        if not s.get(RevokedSession,digest):s.add(RevokedSession(digest=digest));s.commit()
+    auth=request.headers.get("authorization","")
+    candidates=[raw] if raw else []
+    if auth.lower().startswith("bearer "):
+        candidates.append(auth.split(" ",1)[1].strip())
+    for tok in candidates:
+        if tok:
+            digest=hashlib.sha256(tok.encode()).hexdigest()
+            if not s.get(RevokedSession,digest):s.add(RevokedSession(digest=digest))
+    if candidates:s.commit()
     response.delete_cookie("medimate_session",path="/");return {"ok":True}
+@app.post("/api/auth/mobile-session")
+def mobile_session(user:UserDep):
+    return {"token":token(user,hours=24*30),"expires_in_hours":24*30}
 @app.get("/api/auth/me")
 def me(user:UserDep):return {"id":user.id,"email":user.email,"full_name":user.profile.full_name,"is_demo":user.profile.is_demo}
 
@@ -500,10 +625,7 @@ def edit_med(med_id:int,data:MedicationIn,user:UserDep,s:DB):
     s.flush()
     for sch in s.scalars(select(MedicationSchedule).where(MedicationSchedule.user_id==user.id,MedicationSchedule.medication_id==med_id)).all():reconcile_schedule(s,sch,user)
     s.commit();return payload(x)
-@app.get("/api/medications/{med_id}/stock")
-def stock(med_id:int,user:UserDep,s:DB):
-    med=owned(s,Medication,med_id,user)
-    tx=s.scalars(select(StockTransaction).where(StockTransaction.medication_id==med_id,StockTransaction.user_id==user.id).order_by(StockTransaction.id)).all()
+def _summarize_stock(med:Medication,tx:list[StockTransaction],include_transactions:bool=True)->dict:
     known=any(x.transaction_type in ("addition","inventory_count") for x in tx)
     # Rows written before the unit column existed have an empty unit; treat them as the medicine's unit.
     inconsistent=any(x.unit and x.unit.casefold()!=med.dose_unit.casefold() for x in tx)
@@ -514,7 +636,15 @@ def stock(med_id:int,user:UserDep,s:DB):
         if x.transaction_type in ("addition","adjustment","dose_reversal"): balance+=x.quantity
         elif x.transaction_type=="dose_deduction": balance-=x.quantity
     negative=balance<0
-    return {"balance":balance if known else None,"ledger_balance":balance,"known":known,"unit":med.dose_unit,"inconsistent":inconsistent,"negative":negative,"transactions":[payload(x) for x in reversed(tx)]}
+    result={"balance":balance if known else None,"ledger_balance":balance,"known":known,"unit":med.dose_unit,"inconsistent":inconsistent,"negative":negative}
+    if include_transactions:result["transactions"]=[payload(x) for x in reversed(tx)]
+    return result
+
+@app.get("/api/medications/{med_id}/stock")
+def stock(med_id:int,user:UserDep,s:DB):
+    med=owned(s,Medication,med_id,user)
+    tx=s.scalars(select(StockTransaction).where(StockTransaction.medication_id==med_id,StockTransaction.user_id==user.id).order_by(StockTransaction.id)).all()
+    return _summarize_stock(med,tx,include_transactions=True)
 @app.post("/api/medications/{med_id}/stock")
 def change_stock(med_id:int,data:StockIn,user:UserDep,s:DB):
     if data.transaction_type=="inventory_count":
@@ -546,16 +676,32 @@ def update_schedule(schedule_id:int,data:ScheduleIn,user:UserDep,s:DB):
 @app.delete("/api/schedules/{schedule_id}")
 def delete_schedule(schedule_id:int,user:UserDep,s:DB):
     x=owned(s,MedicationSchedule,schedule_id,user);x.active=False;reconcile_schedule(s,x,user);s.commit();return {"ok":True}
+def _reconcile_user_doses(user:User,s:DB,z:ZoneInfo,meds_by_id:dict[int,Medication],now:datetime|None=None)->None:
+    now=now or NOW()
+    active_schedules=s.scalars(select(MedicationSchedule).where(MedicationSchedule.user_id==user.id,MedicationSchedule.active==True)).all()
+    if active_schedules:
+        sch_ids=[sch.id for sch in active_schedules]
+        window_start=now-timedelta(days=1)
+        existing_by_sch:dict[int,set[datetime]]=defaultdict(set)
+        for sch_id,dt in s.execute(select(DoseEvent.schedule_id,DoseEvent.scheduled_at).where(DoseEvent.user_id==user.id,DoseEvent.schedule_id.in_(sch_ids),DoseEvent.scheduled_at>=window_start)).all():
+            if sch_id is not None:
+                existing_by_sch[sch_id].add(dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC))
+        for sch in active_schedules:
+            reconcile_schedule(s,sch,user,replace_future=False,med=meds_by_id.get(sch.medication_id),zone=z,existing_times=existing_by_sch[sch.id],now=now)
+    reconcile_dose_lifecycle(s,user,now)
+    s.commit()
+
 @app.get("/api/doses")
 def doses(user:UserDep,s:DB,day:date|None=None):
-    for sch in s.scalars(select(MedicationSchedule).where(MedicationSchedule.user_id==user.id,MedicationSchedule.active==True)).all():reconcile_schedule(s,sch,user,replace_future=False)
-    reconcile_dose_lifecycle(s,user)
-    s.commit()
-    z=tz_for(s,user);day=day or NOW().astimezone(z).date();a=datetime.combine(day,time.min,z).astimezone(UTC);b=datetime.combine(day+timedelta(days=1),time.min,z).astimezone(UTC); ev=s.scalars(select(DoseEvent).where(DoseEvent.user_id==user.id,DoseEvent.scheduled_at>=a,DoseEvent.scheduled_at<b).order_by(DoseEvent.scheduled_at)).all();
+    z=tz_for(s,user)
+    meds_by_id={m.id:m for m in s.scalars(select(Medication).where(Medication.user_id==user.id)).all()}
+    _reconcile_user_doses(user,s,z,meds_by_id)
+    day=day or NOW().astimezone(z).date();a=datetime.combine(day,time.min,z).astimezone(UTC);b=datetime.combine(day+timedelta(days=1),time.min,z).astimezone(UTC); ev=s.scalars(select(DoseEvent).where(DoseEvent.user_id==user.id,DoseEvent.scheduled_at>=a,DoseEvent.scheduled_at<b).order_by(DoseEvent.scheduled_at)).all();
     result=[]
     for e in ev:
+        med=meds_by_id.get(e.medication_id) or owned(s,Medication,e.medication_id,user)
         stamp=e.scheduled_at.replace(tzinfo=UTC) if e.scheduled_at.tzinfo is None else e.scheduled_at
-        result.append({**payload(e),"scheduled_at_local":stamp.astimezone(z).isoformat(),"profile_timezone":z.key,"medication":payload(owned(s,Medication,e.medication_id,user))})
+        result.append({**payload(e),"scheduled_at_local":stamp.astimezone(z).isoformat(),"profile_timezone":z.key,"medication":payload(med)})
     return result
 @app.post("/api/doses/{dose_id}/status")
 def mark_dose(dose_id:int,data:DoseStatusIn,user:UserDep,s:DB):
@@ -577,10 +723,15 @@ def mark_dose(dose_id:int,data:DoseStatusIn,user:UserDep,s:DB):
 @app.get("/api/dashboard")
 def dashboard(user:UserDep,s:DB):
     z=tz_for(s,user);day=NOW().astimezone(z).date(); events=doses(user,s,day); meds=s.scalars(select(Medication).where(Medication.user_id==user.id,Medication.status=="active")).all()
+    tracked_ids=[med.id for med in meds if med.low_stock_threshold is not None]
+    tx_by_med:dict[int,list[StockTransaction]]=defaultdict(list)
+    if tracked_ids:
+        for row in s.scalars(select(StockTransaction).where(StockTransaction.user_id==user.id,StockTransaction.medication_id.in_(tracked_ids)).order_by(StockTransaction.id)).all():
+            tx_by_med[row.medication_id].append(row)
     stocks=[];stock_unknown=[]
     for med in meds:
         if med.low_stock_threshold is not None:
-            summary=stock(med.id,user,s)
+            summary=_summarize_stock(med,tx_by_med[med.id],include_transactions=False)
             if summary["known"] and not summary["inconsistent"] and summary["balance"]<=med.low_stock_threshold:stocks.append({"medication":payload(med),"balance":summary["balance"]})
             elif not summary["known"] or summary["inconsistent"]:stock_unknown.append({"medication":payload(med),"reason":"Inconsistent inventory" if summary["inconsistent"] else "Unknown inventory"})
     counts={status:sum(e["status"]==status for e in events) for status in ("taken","upcoming","overdue","missed","skipped")}
@@ -682,6 +833,7 @@ def extract_prescription(prescription_id:int,user:UserDep,s:DB):
         prompt=("Read this prescription image and transcribe only medicine details that are clearly legible. "
                 "Do not guess, complete, normalize, diagnose, recommend treatment, or infer a schedule. "
                 "Transcribe timing and duration as written, without converting them to clock times or dates. "
+                "Transcribe meal or food timing in meal_timing when written (for example Before food, After food, With food, Empty stomach, or At bedtime), otherwise empty string. "
                 "Return start_date and end_date only when explicit ISO YYYY-MM-DD dates appear in the image, otherwise empty strings. "
                 "Include brief relevant source_text for each medicine when legible. "
                 "Use empty strings for unreadable values, mark confidence as high, medium, or low, "
@@ -704,7 +856,7 @@ def extract_prescription(prescription_id:int,user:UserDep,s:DB):
         raise gemini_http_error(exc,"Prescription extraction")
     raw_items=result.get("items",[])
     if not isinstance(raw_items,list):raise HTTPException(502,"Gemini returned an invalid extraction. No medicine records were created.")
-    fields=("name","generic_name","strength","dosage_form","route","dose_unit","frequency","instructions","timing","duration","source_text","confidence","uncertainty")
+    fields=("name","generic_name","strength","dosage_form","route","dose_unit","frequency","meal_timing","instructions","timing","duration","source_text","confidence","uncertainty")
     items=[]
     for raw in raw_items[:20]:
         if not isinstance(raw,dict):continue
@@ -776,10 +928,6 @@ def confirm_prescription(prescription_id:int,items:list[ReviewedPrescriptionItem
             recurrence=getattr(item,"recurrence",None)
             weekdays=getattr(item,"weekdays",[])
             if times and not recurrence:raise HTTPException(422,"Choose a recurrence for confirmed schedule times")
-            frequency=item.frequency.casefold()
-            expected=1 if re.search(r"\b(once|one time|1 time)\b",frequency) else 2 if re.search(r"\b(twice|two times|2 times)\b",frequency) else 3 if re.search(r"\b(thrice|three times|3 times)\b",frequency) else None
-            if times and expected and len(times)!=expected:
-                raise HTTPException(422,f"{item.name}: confirmed times do not match the written frequency")
             if recurrence=="weekdays" and (not weekdays or any(day not in range(7) for day in weekdays)):
                 raise HTTPException(422,"Choose valid weekdays for the schedule")
             med_values=item.model_dump(include=set(MedicationIn.model_fields))
@@ -905,14 +1053,84 @@ def chat(data:ChatIn,user:UserDep,s:DB):
     s.add(msg);c.updated_at=NOW();s.commit()
     return {"conversation":payload(c),"message":payload(msg),"used_personal_context":used_personal}
 
+from app import notifications as _notif
+
+@app.get("/api/notifications/preferences")
+def get_notification_preferences(user:UserDep,s:DB):
+    return _notif.serialize_prefs(sys.modules[__name__],s,user)
+
+@app.put("/api/notifications/preferences")
+def put_notification_preferences(data:_notif.NotificationPrefsIn,user:UserDep,s:DB):
+    if data.ntfy_enabled and not data.ntfy_topic:
+        raise HTTPException(422,"Enter an ntfy topic name before enabling ntfy alerts")
+    prefs=s.scalar(select(NotificationPreference).where(NotificationPreference.user_id==user.id)) or NotificationPreference(user_id=user.id)
+    for field in ("enabled","due_reminders","overdue_reminders","missed_reminders","low_stock_reminders","lead_minutes","quiet_hours_enabled","quiet_start","quiet_end","ntfy_enabled","ntfy_server_url","ntfy_topic","public_base_url"):
+        setattr(prefs,field,getattr(data,field))
+    if data.ntfy_token is not None:
+        prefs.ntfy_token=data.ntfy_token.strip()
+    s.add(prefs);s.commit()
+    return _notif.serialize_prefs(sys.modules[__name__],s,user)
+
+@app.post("/api/notifications/subscriptions")
+def subscribe_push(data:_notif.PushSubscriptionIn,user:UserDep,s:DB):
+    sub=s.scalar(select(PushSubscription).where(PushSubscription.endpoint==data.endpoint))
+    if sub:
+        sub.user_id=user.id;sub.p256dh=data.keys["p256dh"];sub.auth=data.keys["auth"];sub.device_label=data.device_label or sub.device_label
+    else:
+        sub=PushSubscription(user_id=user.id,endpoint=data.endpoint,p256dh=data.keys["p256dh"],auth=data.keys["auth"],device_label=data.device_label or "Phone or browser")
+        s.add(sub)
+    s.commit();s.refresh(sub)
+    return {"id":sub.id,"endpoint":sub.endpoint,"device_label":sub.device_label}
+
+@app.post("/api/notifications/unsubscribe")
+def unsubscribe_push(data:_notif.PushUnsubscribeIn,user:UserDep,s:DB):
+    sub=s.scalar(select(PushSubscription).where(PushSubscription.user_id==user.id,PushSubscription.endpoint==data.endpoint.strip()))
+    if sub:
+        s.delete(sub);s.commit()
+    return {"ok":True}
+
+@app.delete("/api/notifications/subscriptions/{subscription_id}")
+def delete_push_subscription(subscription_id:int,user:UserDep,s:DB):
+    s.delete(owned(s,PushSubscription,subscription_id,user));s.commit();return {"ok":True}
+
+@app.post("/api/notifications/test")
+def test_notification(user:UserDep,s:DB):
+    return _notif.send_test_notification(sys.modules[__name__],s,user)
+
+@app.get("/api/notifications/history")
+def notification_history(user:UserDep,s:DB):
+    rows=s.scalars(select(NotificationDelivery).where(NotificationDelivery.user_id==user.id).order_by(NotificationDelivery.sent_at.desc(),NotificationDelivery.id.desc()).limit(25)).all()
+    return [payload(x) for x in rows]
+
+@app.post("/api/notifications/dose-action")
+def notification_dose_action(s:DB,token:str|None=None,body:_notif.DoseActionIn|None=None):
+    raw_token=(token or (body.token if body else "")).strip()
+    if not raw_token:
+        raise HTTPException(422,"Notification action token is required")
+    user_id,dose_id,action=_notif.verify_dose_action_token(sys.modules[__name__],raw_token)
+    user=s.get(User,user_id)
+    if not user:
+        raise HTTPException(401,"Invalid notification user")
+    updated=mark_dose(dose_id,DoseStatusIn(status=action,note="Confirmed from notification"),user,s)
+    zone=tz_for(s,user);local_day=NOW().astimezone(zone).date()
+    badge_count=_notif._badge_count_for_day(sys.modules[__name__],s,user,local_day,zone)
+    return {"ok":True,"dose":updated,"badge_count":badge_count}
+
 # When the Vite production bundle is present, FastAPI can serve the complete
 # browser application from the same origin as the API. Development can still
 # use Vite's server normally.
 web_dist = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 if web_dist.exists():
+    web_dist_resolved = web_dist.resolve()
     app.mount("/assets", StaticFiles(directory=web_dist/"assets"), name="assets")
     @app.get("/{path:path}",include_in_schema=False)
     def frontend_page(path:str):
         if path.startswith("api/"):raise HTTPException(404,"Endpoint not found")
+        if path:
+            candidate=(web_dist_resolved/path).resolve()
+            if candidate.is_relative_to(web_dist_resolved) and candidate.is_file():
+                headers={"Cache-Control":"no-cache"} if path in ("sw.js","medimate.apk") else None
+                media_type="application/manifest+json" if path.endswith(".webmanifest") else ("application/vnd.android.package-archive" if path.endswith(".apk") else None)
+                return FileResponse(candidate,media_type=media_type,headers=headers,filename="MediMate.apk" if path.endswith(".apk") else None)
         return FileResponse(web_dist/"index.html")
 

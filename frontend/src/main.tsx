@@ -20,6 +20,7 @@ import {
 import {
   Activity,
   AlertTriangle,
+  Bell,
   BookOpen,
   Bot,
   CalendarClock,
@@ -33,8 +34,11 @@ import {
   PackagePlus,
   Pill,
   Plus,
+  Send,
   Settings,
   ShieldCheck,
+  Smartphone,
+  Trash2,
   UserRound,
   X,
 } from "lucide-react";
@@ -44,6 +48,81 @@ import "./styles.css";
 const API = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://localhost:8000" : "");
 type Any = Record<string, any>;
 const hasSession = () => localStorage.getItem("medimate_session") === "1";
+
+function urlBase64ToUint8Array(base64String: string) {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+  const raw = window.atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) output[i] = raw.charCodeAt(i);
+  return output;
+}
+function detectDeviceLabel() {
+  const ua = navigator.userAgent || "";
+  if (/iPhone|iPod/i.test(ua)) return "iPhone / Apple Watch";
+  if (/iPad/i.test(ua)) return "iPad";
+  if (/Android/i.test(ua)) return "Android Phone / Watch";
+  if (/Mac/i.test(ua)) return "Mac Browser";
+  if (/Windows/i.test(ua)) return "Windows Browser";
+  return "Web Browser";
+}
+function isIosBrowser() {
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+function isStandalonePwa() {
+  return (
+    window.matchMedia("(display-mode: standalone)").matches ||
+    (navigator as Any).standalone === true
+  );
+}
+function syncAppBadge(count: number) {
+  const nav = navigator as Any;
+  if (typeof nav.setAppBadge === "function") {
+    void (count > 0 ? nav.setAppBadge(count) : nav.clearAppBadge?.()).catch(() => undefined);
+  }
+}
+const androidBridge = () => (typeof window !== "undefined" ? (window as Any).MediMateAndroid : undefined);
+const isAndroidWebView = () => Boolean(androidBridge());
+let deferredInstallPrompt: Any | null = null;
+const installListeners = new Set<() => void>();
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeinstallprompt", (e: Event) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    installListeners.forEach((fn) => fn());
+  });
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    installListeners.forEach((fn) => fn());
+  });
+}
+function useInstallPrompt() {
+  const [ready, setReady] = useState(Boolean(deferredInstallPrompt));
+  const [installed, setInstalled] = useState(isStandalonePwa());
+  useEffect(() => {
+    const sync = () => {
+      setReady(Boolean(deferredInstallPrompt));
+      setInstalled(isStandalonePwa());
+    };
+    installListeners.add(sync);
+    sync();
+    return () => {
+      installListeners.delete(sync);
+    };
+  }, []);
+  const install = async () => {
+    if (!deferredInstallPrompt) return false;
+    await deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice?.catch(() => undefined);
+    deferredInstallPrompt = null;
+    installListeners.forEach((fn) => fn());
+    return true;
+  };
+  return { ready, installed, install };
+}
 async function api(path: string, options: RequestInit = {}) {
   const res = await fetch(API + path, {
     ...options,
@@ -94,13 +173,42 @@ function ErrorBox({ error, retry }: { error: any; retry?: () => void }) {
 }
 const plural = (unit: string, n: number) =>
   n !== 1 && /^[a-z]{3,}$/.test(unit) && !unit.endsWith("s") ? unit + "s" : unit;
+const todayIso = () => new Date().toLocaleDateString("en-CA");
 const dayName = (iso: string, timezone?: string) =>
   new Date(/Z$|[+-]\d{2}:\d{2}$/.test(iso) ? iso : iso + "Z")
     .toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", ...(timezone ? { timeZone: timezone } : {}) });
 
+const MEAL_TIMINGS = ["Before food", "After food", "With food", "Empty stomach", "At bedtime"] as const;
+const DOSAGE_FORMS = ["Tablet", "Capsule", "Syrup", "Liquid", "Injection", "Cream", "Ointment", "Drops", "Inhaler", "Patch", "Other"] as const;
+const DOSE_UNITS = ["tablet", "capsule", "mL", "mg", "g", "drop", "puff", "patch", "application"] as const;
+const ROUTES = ["Oral", "Topical", "Inhaled", "Nasal", "Eye", "Ear", "Injection", "Other"] as const;
+const FREQUENCIES = ["Once daily", "Twice daily", "Three times daily", "Daily", "Weekly", "Selected weekdays", "As needed", "One time"] as const;
+
+function FieldLabel({
+  htmlFor,
+  text,
+  required,
+}: {
+  htmlFor: string;
+  text: string;
+  required?: boolean;
+}) {
+  return (
+    <div className="field-head">
+      <label htmlFor={htmlFor}>{text}</label>
+      {required && (
+        <span className="req" aria-hidden="true" title="Required">
+          *
+        </span>
+      )}
+    </div>
+  );
+}
+
 function Auth() {
   const nav = useNavigate();
   const { show, message } = useToast();
+  const installPrompt = useInstallPrompt();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [form, setForm] = useState({ email: "", password: "", full_name: "" });
   const login = useMutation<Any, Error, boolean>({
@@ -109,9 +217,12 @@ function Auth() {
         method: "POST",
         body: JSON.stringify(form),
       }),
-    onSuccess: () => {
+    onSuccess: (data) => {
       client.clear();
       localStorage.setItem("medimate_session", "1");
+      if (isAndroidWebView()) {
+        androidBridge()?.syncAuth?.(data?.token || "", API || window.location.origin);
+      }
       nav("/");
     },
     onError: (e) => show(e.message),
@@ -214,6 +325,18 @@ function Auth() {
         >
           Try the demo account <span>→</span>
         </button>
+        {!installPrompt.installed && installPrompt.ready && (
+          <div className="app-install-strip">
+            <p>
+              <b>Install MediMate</b> on your phone for reminders with its own icon:
+            </p>
+            <div className="notif-row">
+              <button type="button" className="secondary" onClick={() => void installPrompt.install()}>
+                <Smartphone size={15} /> Install Web App
+              </button>
+            </div>
+          </div>
+        )}
         <p className="fine">
           MediMate AI does not replace your clinician or pharmacist.
         </p>
@@ -225,7 +348,6 @@ function Auth() {
 const navItems = [
   ["/", "Dashboard", LayoutDashboard],
   ["/medications", "Medicines", Pill],
-  ["/schedule", "Today’s schedule", CalendarClock],
   ["/stock", "Stock", PackagePlus],
   ["/scan", "Prescription scan", FileScan],
   ["/assistant", "AI assistant", Bot],
@@ -238,6 +360,111 @@ function Shell() {
   const nav = useNavigate();
   const [open, setOpen] = useState(false);
   const me = q("me", "/api/auth/me");
+  const dashSnap = useQuery({
+    queryKey: ["dashboard", "/api/dashboard"],
+    queryFn: () => api("/api/dashboard"),
+    enabled: Boolean(me.data),
+    refetchInterval: 30_000,
+  });
+  const prefsSnap = useQuery({
+    queryKey: ["notif-prefs", "/api/notifications/preferences"],
+    queryFn: () => api("/api/notifications/preferences"),
+    enabled: Boolean(me.data),
+  });
+  useEffect(() => {
+    if ("serviceWorker" in navigator && !isAndroidWebView()) {
+      navigator.serviceWorker.register("/sw.js").catch(() => undefined);
+    }
+    const refreshFromNative = () => {
+      void client.invalidateQueries();
+    };
+    window.addEventListener("medimate-dose-updated", refreshFromNative);
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel("medimate-notifications");
+      channel.onmessage = refreshFromNative;
+    }
+    return () => {
+      window.removeEventListener("medimate-dose-updated", refreshFromNative);
+      channel?.close();
+    };
+  }, []);
+  useEffect(() => {
+    if (!me.data || !isAndroidWebView()) return;
+    void api("/api/auth/mobile-session", { method: "POST" })
+      .then((res) => {
+        androidBridge()?.syncAuth?.(res?.token || "", API || window.location.origin);
+      })
+      .catch(() => undefined);
+  }, [me.data?.id]);
+  useEffect(() => {
+    if (!me.data || !dashSnap.data?.events || !prefsSnap.data) return;
+    if (isAndroidWebView()) {
+      androidBridge()?.syncSnapshot?.(
+        JSON.stringify(prefsSnap.data),
+        JSON.stringify(dashSnap.data.events),
+      );
+      return;
+    }
+    const prefs = prefsSnap.data;
+    if (!prefs.enabled || !prefs.due_reminders || typeof Notification === "undefined" || Notification.permission !== "granted") {
+      return;
+    }
+    const inQuietHours = (ms: number, tz?: string) => {
+      if (!prefs.quiet_hours_enabled || !prefs.quiet_start || !prefs.quiet_end || prefs.quiet_start === prefs.quiet_end) return false;
+      const hm = new Date(ms).toLocaleTimeString("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+        ...(tz ? { timeZone: tz } : {}),
+      });
+      return prefs.quiet_start < prefs.quiet_end
+        ? hm >= prefs.quiet_start && hm < prefs.quiet_end
+        : hm >= prefs.quiet_start || hm < prefs.quiet_end;
+    };
+    const leadMs = Number(prefs.lead_minutes || 0) * 60_000;
+    const now = Date.now();
+    const timers: number[] = [];
+    for (const ev of dashSnap.data.events) {
+      if (ev.status !== "upcoming" || ev.recorded_at) continue;
+      const iso = /Z$|[+-]\d{2}:\d{2}$/.test(ev.scheduled_at) ? ev.scheduled_at : `${ev.scheduled_at}Z`;
+      const dueMs = new Date(iso).getTime() - leadMs;
+      const delay = dueMs - now;
+      if (Number.isNaN(delay) || delay < -1500 || delay > 6 * 3600_000) continue;
+      if (inQuietHours(Math.max(dueMs, now), ev.profile_timezone)) continue;
+      const key = `medimate_exact_${ev.id}_${prefs.lead_minutes || 0}`;
+      if (localStorage.getItem(key)) continue;
+      const med = ev.medication || {};
+      const title = prefs.lead_minutes > 0
+        ? `In ${prefs.lead_minutes}m: ${med.name || "Medicine"} ${med.strength || ""}`.trim()
+        : `Due now: ${med.name || "Medicine"} ${med.strength || ""}`.trim();
+      const body = `Take ${med.dose_quantity ?? 1} ${med.dose_unit || "dose"} at ${dayName(ev.scheduled_at, ev.profile_timezone)}${med.meal_timing ? ` · ${med.meal_timing}` : ""}`;
+      const id = window.setTimeout(() => {
+        if (localStorage.getItem(key)) return;
+        localStorage.setItem(key, "1");
+        const opts: NotificationOptions = {
+          body,
+          icon: "/icon-192.png",
+          badge: "/badge-72.png",
+          tag: `dose-${ev.id}`,
+          requireInteraction: true,
+        };
+        if ("serviceWorker" in navigator) {
+          void navigator.serviceWorker.ready
+            .then((reg) => reg.showNotification(title, opts))
+            .catch(() => {
+              try { new Notification(title, opts); } catch {}
+            });
+        } else {
+          try { new Notification(title, opts); } catch {}
+        }
+      }, Math.max(0, delay));
+      timers.push(id);
+    }
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [me.data, dashSnap.data, prefsSnap.data]);
   if (me.isLoading) return <Loading />;
   if (me.isError) {
     localStorage.removeItem("medimate_session");
@@ -245,6 +472,7 @@ function Shell() {
   }
   return (
     <div className="shell">
+      {open && <div className="aside-backdrop" onClick={() => setOpen(false)} aria-hidden="true" />}
       <aside className={open ? "open" : ""}>
         <div className="brand">
           <HeartPulse /> MediMate <span>AI</span>
@@ -277,6 +505,7 @@ function Shell() {
             title="Sign out"
             onClick={async () => {
               await api("/api/auth/logout", { method: "POST" });
+              androidBridge()?.clearAuth?.();
               client.clear();
               localStorage.removeItem("medimate_session");
               nav("/login");
@@ -287,18 +516,23 @@ function Shell() {
         </div>
       </aside>
       <div className="mobilebar">
-        <button onClick={() => setOpen(true)}>
-          <Menu />
-        </button>
-        <div className="brand small">
-          <HeartPulse /> MediMate <span>AI</span>
+        <div className="mobilebar-left">
+          <button aria-label="Open menu" onClick={() => setOpen(true)}>
+            <Menu />
+          </button>
+          <div className="brand small">
+            <HeartPulse /> MediMate <span>AI</span>
+          </div>
         </div>
+        <NavLink className="mobilebar-alerts" to="/settings" aria-label="Alert settings">
+          <Bell size={19} />
+        </NavLink>
       </div>
       <main className="content">
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/medications" element={<Medications />} />
-          <Route path="/schedule" element={<Schedule />} />
+          <Route path="/schedule" element={<Navigate to="/" replace />} />
           <Route path="/stock" element={<Stock />} />
           <Route path="/scan" element={<Scanner />} />
           <Route path="/assistant" element={<Assistant />} />
@@ -308,6 +542,28 @@ function Shell() {
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>
+      <div className="mobile-tabs">
+        <NavLink end to="/">
+          <LayoutDashboard size={20} />
+          <span>Home</span>
+        </NavLink>
+        <NavLink to="/medications">
+          <Pill size={20} />
+          <span>Meds</span>
+        </NavLink>
+        <NavLink to="/scan">
+          <FileScan size={20} />
+          <span>Scan</span>
+        </NavLink>
+        <NavLink to="/assistant">
+          <Bot size={20} />
+          <span>AI Chat</span>
+        </NavLink>
+        <NavLink to="/settings">
+          <Bell size={20} />
+          <span>Alerts</span>
+        </NavLink>
+      </div>
     </div>
   );
 }
@@ -336,9 +592,25 @@ function greeting() {
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }
 function Dashboard() {
+  const qc = useQueryClient();
   const d = q("dashboard", "/api/dashboard");
   const me = q("me", "/api/auth/me");
   const firstName = (me.data?.full_name || "").trim().split(/\s+/)[0];
+  const setStatus = useMutation({
+    mutationFn: ({ id, status }: { id: number; status: string }) =>
+      api(`/api/doses/${id}/status`, {
+        method: "POST",
+        body: JSON.stringify({ status }),
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["doses"] });
+      void qc.invalidateQueries({ predicate: (item) => String(item.queryKey[0]).startsWith("stock") });
+    },
+  });
+  useEffect(() => {
+    if (d.data) syncAppBadge((d.data.overdue || 0) + (d.data.missed || 0));
+  }, [d.data]);
   if (d.isLoading) return <Loading />;
   if (d.isError) return <ErrorBox error={d.error} retry={d.refetch} />;
   const x = d.data;
@@ -352,21 +624,26 @@ function Dashboard() {
     <>
       <PageHead
         title={`${greeting()}${firstName ? ", " + firstName : ""}`}
-        description="Here is a clear view of your medication day."
+        description="Your daily overview, Today’s schedule, dose confirmation, and saved schedules in one place."
       >
         <div className="quick">
           <NavLink to="/medications">
             <Plus /> Add medicine
           </NavLink>
-          <NavLink to="/scan">
+          <NavLink className="quick-soft" to="/scan">
             <FileScan /> Scan prescription
+          </NavLink>
+          <NavLink className="quick-soft" to="/settings">
+            <Bell /> Alert settings
           </NavLink>
         </div>
       </PageHead>
       {x.is_demo && (
         <div className="demo-banner">
           <AlertTriangle size={18} />
-          <b>Demo account:</b> the health records shown here are sample data.
+          <span>
+            <b>Demo account:</b> the health records shown here are sample data.
+          </span>
         </div>
       )}
       <section className="stats">
@@ -392,7 +669,27 @@ function Dashboard() {
           icon={<AlertTriangle />}
         />
       </section>
-      <section className="grid-two">
+      <section className="card timeline">
+        <div className="card-title">
+          <h2>Today’s schedule</h2>
+          <span className="muted">
+            {total ? `${x.taken} of ${total} confirmed · Taken doses update stock` : "Daily plan"}
+          </span>
+        </div>
+        {x.events.length ? (
+          x.events.map((e: Any) => (
+            <DoseRow
+              key={e.id}
+              event={e}
+              onAction={(id, status) => setStatus.mutate({ id, status })}
+            />
+          ))
+        ) : (
+          <Empty text="No doses are scheduled for today. Add a schedule to see upcoming doses here." />
+        )}
+        {setStatus.isError && <ErrorBox error={setStatus.error} />}
+      </section>
+      <section className="grid-two lower">
         <article className="card progress">
           <div>
             <h2>Today’s progress</h2>
@@ -409,6 +706,7 @@ function Dashboard() {
                   innerRadius={52}
                   outerRadius={72}
                   paddingAngle={3}
+                  isAnimationActive={false}
                 >
                   {chart.map((a) => (
                     <Cell key={a.name} fill={a.color} />
@@ -421,25 +719,7 @@ function Dashboard() {
               {x.taken} <small>taken</small>
             </strong>
           </div>
-          <NavLink className="text-action" to="/schedule">
-            View today’s timeline →
-          </NavLink>
         </article>
-        <article className="card">
-          <div className="card-title">
-            <h2>Today's medicines</h2>
-            <NavLink to="/schedule">Open schedule</NavLink>
-          </div>
-          {x.events.length ? (
-            x.events
-              .slice(0, 4)
-              .map((e: Any) => <DoseRow key={e.id} event={e} />)
-          ) : (
-            <Empty text="No doses are scheduled for today. Add a schedule to see upcoming doses here." />
-          )}
-        </article>
-      </section>
-      <section className="grid-two lower">
         <article className="card">
           <div className="card-title">
             <h2>Stock attention</h2>
@@ -464,18 +744,20 @@ function Dashboard() {
             <Empty text="No tracked medicine is low on stock." />
           )}
         </article>
-        <article className="card safety-callout">
-          <ShieldCheck />
-          <div>
-            <h2>Safety centre</h2>
-            <p>
-              Check your medicines against your allergies and look for
-              duplicates.
-            </p>
-            <NavLink to="/safety">Open safety centre →</NavLink>
-          </div>
-        </article>
       </section>
+      <ScheduleBuilder />
+      <ScheduleManager />
+      <article className="card safety-callout lower">
+        <ShieldCheck />
+        <div>
+          <h2>Safety centre</h2>
+          <p>
+            Check your medicines against your allergies and look for
+            duplicates.
+          </p>
+          <NavLink to="/safety">Open safety centre →</NavLink>
+        </div>
+      </article>
     </>
   );
 }
@@ -516,6 +798,7 @@ function DoseRow({
         <span>
           {event.medication?.strength} · {event.medication?.dose_quantity}{" "}
           {event.medication?.dose_unit}
+          {event.medication?.meal_timing && <span className="meal-tag">{event.medication.meal_timing}</span>}
         </span>
       </div>
       <span
@@ -551,22 +834,23 @@ function Empty({ text }: { text: string }) {
   return <p className="empty">{text}</p>;
 }
 
-const blankMed = {
+const blankMed = () => ({
   name: "",
   generic_name: "",
   strength: "",
   dosage_form: "Tablet",
   route: "Oral",
-  dose_quantity: 1,
+  dose_quantity: 1 as number | string,
   dose_unit: "tablet",
   frequency: "",
+  meal_timing: "",
   instructions: "",
-  start_date: new Date().toISOString().slice(0, 10),
+  start_date: todayIso(),
   end_date: "",
   status: "active",
   prescriber: "",
-  low_stock_threshold: "",
-};
+  low_stock_threshold: "" as number | string,
+});
 function Medications() {
   const qc = useQueryClient(),
     [status, setStatus] = useState(""),
@@ -576,6 +860,16 @@ function Medications() {
     "medications",
     `/api/medications?${new URLSearchParams(status ? { status } : {}).toString()}`,
   );
+  const schedules = q("schedules", "/api/schedules");
+  const schedulesByMed = useMemo(() => {
+    const map = new Map<number, Any[]>();
+    for (const s of schedules.data || []) {
+      const list = map.get(s.medication_id) || [];
+      list.push(s);
+      map.set(s.medication_id, list);
+    }
+    return map;
+  }, [schedules.data]);
   const setMedicationStatus = useMutation({
     mutationFn: ({ medicine, next }: { medicine: Any; next: string }) =>
       api(`/api/medications/${medicine.id}`, {
@@ -583,8 +877,11 @@ function Medications() {
         body: JSON.stringify({ ...medicine, status: next }),
       }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["medications"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["medications"] });
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["doses"] });
+      void qc.invalidateQueries({ queryKey: ["schedules"] });
+      void qc.invalidateQueries({ queryKey: ["safety"] });
     },
   });
   const list = (meds.data || []).filter((m: Any) =>
@@ -596,7 +893,7 @@ function Medications() {
         title="Medicines"
         description="All your medicines in one place. Add, edit, pause or stop a medicine."
       >
-        <button className="primary" onClick={() => setEditing({ ...blankMed })}>
+        <button className="primary" onClick={() => setEditing(blankMed())}>
           <Plus /> Add medicine
         </button>
       </PageHead>
@@ -642,6 +939,16 @@ function Medications() {
               <p className="instruction">
                 {m.dose_quantity} {m.dose_unit} ·{" "}
                 {m.frequency || "No frequency entered"}
+                {m.meal_timing && <span className="meal-tag">{m.meal_timing}</span>}
+              </p>
+              <p className="med-times-line">
+                <CalendarClock size={13} />{" "}
+                {(schedulesByMed.get(m.id) || []).filter((s: Any) => s.active).length
+                  ? (schedulesByMed.get(m.id) || [])
+                      .filter((s: Any) => s.active)
+                      .map((s: Any) => s.local_time)
+                      .join(" · ")
+                  : "No dose times scheduled"}
               </p>
               <div className="card-actions">
                 <button onClick={() => setEditing(m)}>Edit</button>
@@ -668,72 +975,217 @@ function Medications() {
       {editing && (
         <MedicationModal
           value={editing}
+          existingSchedules={editing.id ? schedulesByMed.get(editing.id) || [] : []}
           close={() => setEditing(null)}
           saved={() => {
             setEditing(null);
-            qc.invalidateQueries({ queryKey: ["medications"] });
-            qc.invalidateQueries({ queryKey: ["dashboard"] });
+            void qc.invalidateQueries({ queryKey: ["medications"] });
+            void qc.invalidateQueries({ queryKey: ["dashboard"] });
+            void qc.invalidateQueries({ queryKey: ["doses"] });
+            void qc.invalidateQueries({ queryKey: ["schedules"] });
+            void qc.invalidateQueries({ queryKey: ["safety"] });
           }}
         />
       )}
     </>
   );
 }
+type MedScheduleDraft = {
+  id?: number;
+  local_time: string;
+  recurrence: string;
+  weekdays: number[];
+  start_date: string;
+  end_date: string;
+  active: boolean;
+  removed?: boolean;
+  origSignature?: string;
+};
+const scheduleSig = (s: {
+  local_time: string;
+  recurrence: string;
+  weekdays: number[];
+  start_date: string;
+  end_date: string;
+  active: boolean;
+}) =>
+  JSON.stringify([
+    s.local_time,
+    s.recurrence,
+    [...s.weekdays].sort((a, b) => a - b),
+    s.start_date,
+    s.end_date,
+    s.active,
+  ]);
+const toScheduleDraft = (s: Any): MedScheduleDraft => {
+  const weekdays = String(s.weekday_values || "")
+    .split(",")
+    .filter(Boolean)
+    .map(Number);
+  const draft: MedScheduleDraft = {
+    id: s.id,
+    local_time: s.local_time || "08:00",
+    recurrence: s.recurrence || "daily",
+    weekdays,
+    start_date: s.start_date || todayIso(),
+    end_date: s.end_date || "",
+    active: Boolean(s.active),
+  };
+  return { ...draft, origSignature: scheduleSig(draft) };
+};
 function MedicationModal({
   value,
+  existingSchedules,
   close,
   saved,
 }: {
   value: Any;
+  existingSchedules: Any[];
   close: () => void;
   saved: () => void;
 }) {
-  const [form, setForm] = useState(value);
+  const [form, setForm] = useState<Any>({
+    ...value,
+    meal_timing: value.meal_timing || "",
+    low_stock_threshold: value.low_stock_threshold ?? "",
+  });
+  const [scheduleRows, setScheduleRows] = useState<MedScheduleDraft[]>(() =>
+    existingSchedules.filter((s) => s.active).map(toScheduleDraft),
+  );
+  const [schedulesTouched, setSchedulesTouched] = useState(false);
+  useEffect(() => {
+    if (schedulesTouched) return;
+    setScheduleRows(existingSchedules.filter((s) => s.active).map(toScheduleDraft));
+  }, [existingSchedules, schedulesTouched]);
   const { show, message } = useToast();
   const mutation = useMutation({
-    mutationFn: () =>
-      api(form.id ? `/api/medications/${form.id}` : "/api/medications", {
+    mutationFn: async () => {
+      const activeDrafts = scheduleRows.filter((r) => !r.removed);
+      for (const r of activeDrafts) {
+        if (!r.local_time) throw new Error("Enter a time for every scheduled dose");
+        if (r.recurrence === "weekdays" && !r.weekdays.length) {
+          throw new Error("Choose at least one weekday for Selected weekdays schedules");
+        }
+      }
+      const savedMed = await api(form.id ? `/api/medications/${form.id}` : "/api/medications", {
         method: form.id ? "PUT" : "POST",
         body: JSON.stringify({
           ...form,
+          dose_quantity: Number(form.dose_quantity),
           end_date: form.end_date || null,
           low_stock_threshold:
-            form.low_stock_threshold === ""
+            form.low_stock_threshold === "" || form.low_stock_threshold === null
               ? null
               : Number(form.low_stock_threshold),
         }),
-      }),
+      });
+      const medId = savedMed?.id || form.id;
+      const ops: Promise<unknown>[] = [];
+      for (const row of scheduleRows) {
+        if (row.removed) {
+          if (row.id) ops.push(api(`/api/schedules/${row.id}`, { method: "DELETE" }));
+          continue;
+        }
+        const payload = {
+          medication_id: Number(medId),
+          recurrence: row.recurrence,
+          local_time: row.local_time,
+          start_date: row.start_date || form.start_date || todayIso(),
+          end_date: (row.end_date || form.end_date) || null,
+          weekdays: row.recurrence === "weekdays" ? row.weekdays : [],
+          active: row.active,
+        };
+        if (row.id) {
+          const nextSig = scheduleSig({
+            local_time: payload.local_time,
+            recurrence: payload.recurrence,
+            weekdays: payload.weekdays,
+            start_date: payload.start_date,
+            end_date: row.end_date || "",
+            active: payload.active,
+          });
+          if (nextSig !== row.origSignature) {
+            ops.push(
+              api(`/api/schedules/${row.id}`, {
+                method: "PUT",
+                body: JSON.stringify(payload),
+              }),
+            );
+          }
+        } else {
+          ops.push(
+            api("/api/schedules", {
+              method: "POST",
+              body: JSON.stringify(payload),
+            }),
+          );
+        }
+      }
+      if (ops.length) await Promise.all(ops);
+      return savedMed;
+    },
     onSuccess: saved,
     onError: (e: any) => show(e.message),
   });
-  const input = (key: string, label: string, type = "text") => (
-    <label>
-      {label}
-      <input
-        type={type}
-        required={["name", "strength"].includes(key)}
-        value={form[key] ?? ""}
-        onChange={(e) =>
-          setForm({
-            ...form,
-            [key]: type === "number" ? Number(e.target.value) : e.target.value,
-          })
-        }
-      />
-    </label>
-  );
+  const addScheduleTime = (time = "08:00") => {
+    setSchedulesTouched(true);
+    setScheduleRows((prev) => [
+      ...prev,
+      {
+        local_time: time,
+        recurrence: "daily",
+        weekdays: [],
+        start_date: form.start_date || todayIso(),
+        end_date: form.end_date || "",
+        active: true,
+      },
+    ]);
+  };
+  const updateRow = (idx: number, patch: Partial<MedScheduleDraft>) => {
+    setSchedulesTouched(true);
+    setScheduleRows((prev) =>
+      prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)),
+    );
+  };
+  const removeRow = (idx: number) => {
+    setSchedulesTouched(true);
+    setScheduleRows((prev) =>
+      prev
+        .map((row, i) => (i === idx ? (row.id ? { ...row, removed: true } : null) : row))
+        .filter(Boolean) as MedScheduleDraft[],
+    );
+  };
+  const input = (key: string, label: string, type = "text", req = false) => {
+    const id = `med-${key}`;
+    return (
+      <div className="field">
+        <FieldLabel htmlFor={id} text={label} required={req} />
+        <input
+          id={id}
+          type={type}
+          required={req}
+          min={key === "dose_quantity" ? "0.001" : key === "low_stock_threshold" ? "0" : undefined}
+          step={type === "number" ? "any" : undefined}
+          value={form[key] ?? ""}
+          onChange={(e) => setForm({ ...form, [key]: e.target.value })}
+        />
+      </div>
+    );
+  };
+  const formOptions = DOSAGE_FORMS.includes(form.dosage_form) ? [...DOSAGE_FORMS] : [form.dosage_form, ...DOSAGE_FORMS];
+  const routeOptions = ROUTES.includes(form.route) ? [...ROUTES] : [form.route, ...ROUTES];
+  const mealOptions = !form.meal_timing || MEAL_TIMINGS.includes(form.meal_timing) ? [...MEAL_TIMINGS] : [form.meal_timing, ...MEAL_TIMINGS];
   return (
     <div className="modal-back">
       <section className="modal">
         <div className="card-title">
           <h2>{form.id ? "Edit medicine" : "Add medicine"}</h2>
-          <button onClick={close}>
+          <button type="button" onClick={close}>
             <X />
           </button>
         </div>
         <p className="muted">
-          Historical records are retained. Set a status instead of deleting a
-          medicine.
+          Historical records are retained. Fields marked <span className="req">*</span> are required.
         </p>
         <form
           className="form-grid"
@@ -742,45 +1194,49 @@ function MedicationModal({
             mutation.mutate();
           }}
         >
-          {input("name", "Medicine name")}
+          {input("name", "Medicine name", "text", true)}
           {input("generic_name", "Generic name")}
-          {input("strength", "Strength")}
-          {input("dose_quantity", "Dose quantity", "number")}
-          <label>
-            Dosage form
+          {input("strength", "Strength", "text", true)}
+          {input("dose_quantity", "Dose quantity", "number", true)}
+          <div className="field">
+            <FieldLabel htmlFor="med-dosage-form" text="Dosage form" />
             <select
+              id="med-dosage-form"
               value={form.dosage_form}
-              onChange={(e) =>
-                setForm({ ...form, dosage_form: e.target.value })
-              }
+              onChange={(e) => setForm({ ...form, dosage_form: e.target.value })}
             >
-              <option>Tablet</option>
-              <option>Capsule</option>
-              <option>Liquid</option>
-              <option>Injection</option>
-              <option>Other</option>
+              {formOptions.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
             </select>
-          </label>
-          {input("dose_unit", "Dose unit")}
-          <label>
-            Route
+          </div>
+          {input("dose_unit", "Dose unit", "text", true)}
+          <div className="field">
+            <FieldLabel htmlFor="med-route" text="Route" />
             <select
+              id="med-route"
               value={form.route}
               onChange={(e) => setForm({ ...form, route: e.target.value })}
             >
-              <option>Oral</option>
-              <option>Topical</option>
-              <option>Inhaled</option>
-              <option>Injection</option>
-              <option>Other</option>
+              {routeOptions.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
             </select>
-          </label>
+          </div>
           {input("frequency", "Frequency")}
-          {input("start_date", "Start date", "date")}
-          {input("end_date", "End date", "date")}
-          <label>
-            Status
+          <div className="field">
+            <FieldLabel htmlFor="med-meal-timing" text="When to take (food timing)" />
             <select
+              id="med-meal-timing"
+              value={form.meal_timing}
+              onChange={(e) => setForm({ ...form, meal_timing: e.target.value })}
+            >
+              <option value="">Anytime / not specified</option>
+              {mealOptions.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+            </select>
+          </div>
+          {input("start_date", "Start date", "date", true)}
+          {input("end_date", "End date", "date")}
+          <div className="field">
+            <FieldLabel htmlFor="med-status" text="Status" />
+            <select
+              id="med-status"
               value={form.status}
               onChange={(e) => setForm({ ...form, status: e.target.value })}
             >
@@ -789,24 +1245,112 @@ function MedicationModal({
               <option>completed</option>
               <option>discontinued</option>
             </select>
-          </label>
+          </div>
           {input("low_stock_threshold", "Low-stock threshold", "number")}
-          <label className="full">
-            Instructions
+          <div className="field full med-times-box">
+            <div className="med-times-head">
+              <div>
+                <b>Scheduled dose times</b>
+                <p className="fine">
+                  View, edit, add, or remove reminder times for this medicine.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  const used = new Set(scheduleRows.filter((r) => !r.removed).map((r) => r.local_time));
+                  const next = ["08:00", "14:00", "20:00", "22:00"].find((t) => !used.has(t)) || "09:00";
+                  addScheduleTime(next);
+                }}
+              >
+                <Plus size={14} /> Add time
+              </button>
+            </div>
+            {scheduleRows.some((r) => !r.removed) ? (
+              <div className="med-times-list">
+                {scheduleRows.map((row, idx) =>
+                  row.removed ? null : (
+                    <div className="med-time-item" key={row.id ? `s-${row.id}` : `new-${idx}`}>
+                      <div className="med-time-controls">
+                        <label>
+                          Dose time
+                          <input
+                            type="time"
+                            aria-label={`Schedule time ${idx + 1}`}
+                            required
+                            value={row.local_time}
+                            onChange={(e) => updateRow(idx, { local_time: e.target.value })}
+                          />
+                        </label>
+                        <label>
+                          Repeat
+                          <select
+                            aria-label={`Schedule repeat ${idx + 1}`}
+                            value={row.recurrence}
+                            onChange={(e) => updateRow(idx, { recurrence: e.target.value })}
+                          >
+                            <option value="daily">Every day</option>
+                            <option value="weekdays">Selected weekdays</option>
+                            <option value="one_time">One time</option>
+                          </select>
+                        </label>
+                        <button
+                          type="button"
+                          className="med-time-del"
+                          aria-label={`Remove time ${row.local_time}`}
+                          title="Remove dose time"
+                          onClick={() => removeRow(idx)}
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                      {row.recurrence === "weekdays" && (
+                        <fieldset className="weekdays">
+                          {WEEKDAYS.map((dayLabel, dayIdx) => (
+                            <button
+                              type="button"
+                              key={dayLabel}
+                              className={row.weekdays.includes(dayIdx) ? "selected" : ""}
+                              onClick={() =>
+                                updateRow(idx, {
+                                  weekdays: row.weekdays.includes(dayIdx)
+                                    ? row.weekdays.filter((d) => d !== dayIdx)
+                                    : [...row.weekdays, dayIdx],
+                                })
+                              }
+                            >
+                              {dayLabel}
+                            </button>
+                          ))}
+                        </fieldset>
+                      )}
+                    </div>
+                  ),
+                )}
+              </div>
+            ) : (
+              <p className="fine">
+                No dose times scheduled yet. Tap <b>Add time</b> above to set daily reminders.
+              </p>
+            )}
+          </div>
+          <div className="field full">
+            <FieldLabel htmlFor="med-instructions" text="Instructions" />
             <textarea
+              id="med-instructions"
               value={form.instructions}
-              onChange={(e) =>
-                setForm({ ...form, instructions: e.target.value })
-              }
+              onChange={(e) => setForm({ ...form, instructions: e.target.value })}
             />
-          </label>
-          <label className="full">
-            Prescribing information
+          </div>
+          <div className="field full">
+            <FieldLabel htmlFor="med-prescriber" text="Prescribing information" />
             <input
+              id="med-prescriber"
               value={form.prescriber}
               onChange={(e) => setForm({ ...form, prescriber: e.target.value })}
             />
-          </label>
+          </div>
           {message && (
             <div className="full">
               <ErrorBox error={{ message }} />
@@ -826,51 +1370,6 @@ function MedicationModal({
   );
 }
 
-function Schedule() {
-  const qc = useQueryClient();
-  const d = q("doses", "/api/doses");
-  const setStatus = useMutation({
-    mutationFn: ({ id, status }: { id: number; status: string }) =>
-      api(`/api/doses/${id}/status`, {
-        method: "POST",
-        body: JSON.stringify({ status }),
-      }),
-    onSuccess: () => {
-      qc.invalidateQueries();
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
-    },
-  });
-  return (
-    <>
-      <PageHead
-        title="Today’s schedule"
-        description="Mark each dose as taken, skipped or missed. Taken doses are deducted from your stock."
-      />
-      {d.isLoading ? (
-        <Loading />
-      ) : d.isError ? (
-        <ErrorBox error={d.error} retry={d.refetch} />
-      ) : (
-        <section className="card timeline">
-          {d.data.length ? (
-            d.data.map((e: Any) => (
-              <DoseRow
-                key={e.id}
-                event={e}
-                onAction={(id, status) => setStatus.mutate({ id, status })}
-              />
-            ))
-          ) : (
-            <Empty text="No doses are scheduled for today." />
-          )}
-          {setStatus.isError && <ErrorBox error={setStatus.error} />}
-        </section>
-      )}
-      <ScheduleBuilder />
-      <ScheduleManager />
-    </>
-  );
-}
 function ScheduleBuilder() {
   const qc = useQueryClient();
   const meds = q("medications", "/api/medications?status=active");
@@ -878,7 +1377,7 @@ function ScheduleBuilder() {
     medication_id: "",
     recurrence: "daily",
     local_time: "08:00",
-    start_date: new Date().toISOString().slice(0, 10),
+    start_date: todayIso(),
     end_date: "",
     weekdays: [] as number[],
   });
@@ -896,7 +1395,9 @@ function ScheduleBuilder() {
     onSuccess: () => {
       setShow(false);
       setF((x) => ({ ...x, medication_id: "", weekdays: [] }));
-      qc.invalidateQueries();
+      void qc.invalidateQueries({ queryKey: ["schedules"] });
+      void qc.invalidateQueries({ queryKey: ["doses"] });
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
     },
   });
   return (
@@ -924,9 +1425,10 @@ function ScheduleBuilder() {
                 m.mutate();
               }}
             >
-              <label className="full">
-                Medicine
+              <div className="field full">
+                <FieldLabel htmlFor="sched-med" text="Medicine" required />
                 <select
+                  id="sched-med"
                   required
                   value={f.medication_id}
                   onChange={(e) =>
@@ -940,10 +1442,11 @@ function ScheduleBuilder() {
                     </option>
                   ))}
                 </select>
-              </label>
-              <label>
-                Repeat
+              </div>
+              <div className="field">
+                <FieldLabel htmlFor="sched-repeat" text="Repeat" required />
                 <select
+                  id="sched-repeat"
                   value={f.recurrence}
                   onChange={(e) => setF({ ...f, recurrence: e.target.value })}
                 >
@@ -951,15 +1454,17 @@ function ScheduleBuilder() {
                   <option value="weekdays">Selected weekdays</option>
                   <option value="one_time">One time</option>
                 </select>
-              </label>
-              <label>
-                Scheduled time
+              </div>
+              <div className="field">
+                <FieldLabel htmlFor="sched-time" text="Scheduled time" required />
                 <input
+                  id="sched-time"
+                  required
                   type="time"
                   value={f.local_time}
                   onChange={(e) => setF({ ...f, local_time: e.target.value })}
                 />
-              </label>
+              </div>
               {f.recurrence === "weekdays" && (
                 <fieldset className="full weekdays">
                   <legend>Weekdays</legend>
@@ -984,14 +1489,16 @@ function ScheduleBuilder() {
                   )}
                 </fieldset>
               )}
-              <label>
-                Start date
+              <div className="field">
+                <FieldLabel htmlFor="sched-start" text="Start date" required />
                 <input
+                  id="sched-start"
+                  required
                   type="date"
                   value={f.start_date}
                   onChange={(e) => setF({ ...f, start_date: e.target.value })}
                 />
-              </label>
+              </div>
               <label>
                 End date (optional)
                 <input
@@ -1048,7 +1555,9 @@ function ScheduleManager() {
       }),
     onSuccess: () => {
       setEditing(null);
-      qc.invalidateQueries();
+      void qc.invalidateQueries({ queryKey: ["schedules"] });
+      void qc.invalidateQueries({ queryKey: ["doses"] });
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
     },
   });
   return (
@@ -1254,7 +1763,7 @@ function StockModal({ medicine, close }: { medicine: Any; close: () => void }) {
     `/api/medications/${medicine.id}/stock`,
   );
   const [form, setForm] = useState({
-    quantity: 1,
+    quantity: "1" as string | number,
     transaction_type: "addition",
     unit: medicine.dose_unit,
     note: "",
@@ -1263,13 +1772,13 @@ function StockModal({ medicine, close }: { medicine: Any; close: () => void }) {
     mutationFn: () =>
       api(`/api/medications/${medicine.id}/stock`, {
         method: "POST",
-        body: JSON.stringify(form),
+        body: JSON.stringify({ ...form, quantity: Number(form.quantity) }),
       }),
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["stock" + medicine.id] });
-      qc.invalidateQueries({ queryKey: ["stockmodal" + medicine.id] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
-      setForm({ ...form, quantity: 1, note: "" });
+      void qc.invalidateQueries({ queryKey: ["stock" + medicine.id] });
+      void qc.invalidateQueries({ queryKey: ["stockmodal" + medicine.id] });
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
+      setForm({ ...form, quantity: "1", note: "" });
     },
   });
   return (
@@ -1277,7 +1786,7 @@ function StockModal({ medicine, close }: { medicine: Any; close: () => void }) {
       <section className="modal">
         <div className="card-title">
           <h2>{medicine.name} stock</h2>
-          <button onClick={close}>
+          <button type="button" onClick={close}>
             <X />
           </button>
         </div>
@@ -1299,11 +1808,12 @@ function StockModal({ medicine, close }: { medicine: Any; close: () => void }) {
             Quantity
             <input
               type="number"
+              required
               min={form.transaction_type === "inventory_count" ? "0" : undefined}
               step="any"
               value={form.quantity}
               onChange={(e) =>
-                setForm({ ...form, quantity: Number(e.target.value) })
+                setForm({ ...form, quantity: e.target.value })
               }
             />
           </label>
@@ -1371,6 +1881,7 @@ const blankPrescriptionItem = () => ({
   dose_quantity: "",
   dose_unit: "",
   frequency: "",
+  meal_timing: "",
   instructions: "",
   start_date: "",
   end_date: null,
@@ -1384,11 +1895,120 @@ const blankPrescriptionItem = () => ({
   weekdays: [],
   duplicate_action: "",
 });
-const reviewCandidate = (item: Any) => ({
-  ...blankPrescriptionItem(),
-  ...item,
-  schedule_times_text: (item.timing || "").match(/\b(?:[01]\d|2[0-3]):[0-5]\d\b/g)?.join(", ") || "",
-});
+const FORM_ALIASES: Record<string, string> = {
+  tab: "Tablet",
+  tabs: "Tablet",
+  tablet: "Tablet",
+  tablets: "Tablet",
+  cap: "Capsule",
+  caps: "Capsule",
+  capsule: "Capsule",
+  capsules: "Capsule",
+  syp: "Syrup",
+  syrup: "Syrup",
+  liq: "Liquid",
+  liquid: "Liquid",
+  inj: "Injection",
+  injection: "Injection",
+  crm: "Cream",
+  cream: "Cream",
+  oint: "Ointment",
+  ointment: "Ointment",
+  drp: "Drops",
+  drop: "Drops",
+  drops: "Drops",
+  inh: "Inhaler",
+  inhaler: "Inhaler",
+  patch: "Patch",
+};
+const UNIT_ALIASES: Record<string, string> = {
+  tab: "tablet",
+  tabs: "tablet",
+  tablet: "tablet",
+  tablets: "tablet",
+  cap: "capsule",
+  caps: "capsule",
+  capsule: "capsule",
+  capsules: "capsule",
+  ml: "mL",
+  mg: "mg",
+  g: "g",
+  drop: "drop",
+  drops: "drop",
+  puff: "puff",
+  puffs: "puff",
+  patch: "patch",
+  patches: "patch",
+  application: "application",
+};
+const FREQ_ALIASES: Record<string, string> = {
+  od: "Once daily",
+  "once daily": "Once daily",
+  "once a day": "Once daily",
+  "1 time daily": "Once daily",
+  bd: "Twice daily",
+  bid: "Twice daily",
+  "twice daily": "Twice daily",
+  "two times daily": "Twice daily",
+  tds: "Three times daily",
+  tid: "Three times daily",
+  "three times daily": "Three times daily",
+  daily: "Daily",
+  weekly: "Weekly",
+  sos: "As needed",
+  "as needed": "As needed",
+  "one time": "One time",
+};
+function normalizeScannedChoice(value: string, aliases: Record<string, string>, allowed: readonly string[]) {
+  const cleaned = String(value || "").replace(/\.+$/, "").trim();
+  if (!cleaned) return "";
+  const exact = allowed.find((opt) => opt.toLowerCase() === cleaned.toLowerCase());
+  if (exact) return exact;
+  return aliases[cleaned.toLowerCase()] || String(value || "").trim();
+}
+function inferMealTiming(item: Any): { meal_timing: string; instructions: string } {
+  const existing = String(item.meal_timing || "").trim();
+  if (existing) {
+    const match = MEAL_TIMINGS.find((m) => m.toLowerCase() === existing.toLowerCase());
+    if (match) return { meal_timing: match, instructions: String(item.instructions || "").trim() };
+  }
+  const combined = `${item.instructions || ""} ${item.timing || ""} ${item.source_text || ""}`.toLowerCase();
+  const patterns: [RegExp, string][] = [
+    [/\b(before food|before meals?|pre[- ]?meal|before eating)\b/i, "Before food"],
+    [/\b(after food|after meals?|post[- ]?meal|after eating)\b/i, "After food"],
+    [/\b(with food|with meals?)\b/i, "With food"],
+    [/\b(empty stomach)\b/i, "Empty stomach"],
+    [/\b(at bedtime|before sleep|bedtime)\b/i, "At bedtime"],
+  ];
+  for (const [rx, label] of patterns) {
+    if (rx.test(combined)) {
+      const cleanedInstructions = String(item.instructions || "").replace(rx, "").replace(/^[\s,;·-]+|[\s,;·-]+$/g, "").trim();
+      return { meal_timing: label, instructions: cleanedInstructions };
+    }
+  }
+  return { meal_timing: existing, instructions: String(item.instructions || "").trim() };
+}
+const reviewCandidate = (item: Any) => {
+  const dosage_form = normalizeScannedChoice(item.dosage_form || "", FORM_ALIASES, DOSAGE_FORMS);
+  let dose_unit = normalizeScannedChoice(item.dose_unit || "", UNIT_ALIASES, DOSE_UNITS);
+  if (!dose_unit) {
+    if (dosage_form === "Tablet") dose_unit = "tablet";
+    else if (dosage_form === "Capsule") dose_unit = "capsule";
+    else if (dosage_form === "Syrup" || dosage_form === "Liquid") dose_unit = "mL";
+  }
+  const frequency = normalizeScannedChoice(item.frequency || "", FREQ_ALIASES, FREQUENCIES);
+  const { meal_timing, instructions } = inferMealTiming(item);
+  return {
+    ...blankPrescriptionItem(),
+    ...item,
+    dosage_form,
+    dose_unit,
+    frequency,
+    meal_timing,
+    instructions,
+    schedule_times_text: (item.timing || "").match(/\b(?:[01]\d|2[0-3]):[0-5]\d\b/g)?.join(", ") || "",
+  };
+};
 const reviewedChoice = (item: Any, key: string) =>
   item[key] === "__other" ? String(item[`${key}_other`] || "").trim() : String(item[key] || "").trim();
 function Scanner() {
@@ -1401,6 +2021,12 @@ function Scanner() {
   const history = q("prescriptions", "/api/prescriptions");
   const medicines = q("medications", "/api/medications");
   const { show, message } = useToast();
+  const previewUrl = useMemo(() => (file ? URL.createObjectURL(file) : ""), [file]);
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
   const openHistory = async (id: number) => {
     try {
       const result = await api(`/api/prescriptions/${id}`);
@@ -1417,7 +2043,7 @@ function Scanner() {
   const removeHistory = async (id: number, imageOnly: boolean) => {
     try {
       await api(`/api/prescriptions/${id}${imageOnly ? "/image" : ""}`, { method: "DELETE" });
-      qc.invalidateQueries({ queryKey: ["prescriptions"] });
+      void qc.invalidateQueries({ queryKey: ["prescriptions"] });
       if (selectedHistory?.prescription.id === id) setSelectedHistory(null);
       if (upload?.id === id && !imageOnly) { setUpload(null); setReview(null); }
       show(imageOnly ? "Source image removed; medicine history retained." : "Unconfirmed prescription removed.");
@@ -1461,13 +2087,15 @@ function Scanner() {
         method: "POST",
         body: JSON.stringify(
           review.items.map(({ confidence, uncertainty, schedule_times_text, duplicate_action, ...item }: Any) => {
-            const times = schedule_times_text.trim() ? schedule_times_text.split(",").map((value: string) => value.trim()) : [];
+            const times = schedule_times_text.trim() ? schedule_times_text.split(",").map((value: string) => value.trim()).filter(Boolean) : [];
             return {
               ...item,
-              dosage_form: reviewedChoice(item, "dosage_form"),
+              dose_quantity: Number(item.dose_quantity),
+              dosage_form: reviewedChoice(item, "dosage_form") || "Tablet",
               dose_unit: reviewedChoice(item, "dose_unit"),
-              route: reviewedChoice(item, "route"),
+              route: reviewedChoice(item, "route") || "Oral",
               frequency: reviewedChoice(item, "frequency"),
+              meal_timing: item.meal_timing || "",
               end_date: item.end_date || null,
               schedule_times: times,
               recurrence: times.length ? item.recurrence : null,
@@ -1485,9 +2113,12 @@ function Scanner() {
       setUpload(null);
       setFile(null);
       setJustConfirmed(true);
-      qc.invalidateQueries({ queryKey: ["medications"] });
-      qc.invalidateQueries({ queryKey: ["dashboard"] });
-      qc.invalidateQueries({ queryKey: ["prescriptions"] });
+      void qc.invalidateQueries({ queryKey: ["medications"] });
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
+      void qc.invalidateQueries({ queryKey: ["doses"] });
+      void qc.invalidateQueries({ queryKey: ["schedules"] });
+      void qc.invalidateQueries({ queryKey: ["safety"] });
+      void qc.invalidateQueries({ queryKey: ["prescriptions"] });
     },
     onError: (e: any) => show(e.message),
   });
@@ -1498,57 +2129,80 @@ function Scanner() {
         i === index ? { ...x, [key]: value } : x,
       ),
     });
-  const valid =
-    review?.items?.length &&
-    review.items.every(
-      (x: Any) =>
-        x.name.trim() && x.strength.trim() && reviewedChoice(x, "dose_unit") && !/^\d+(?:\.\d+)?$/.test(reviewedChoice(x, "dose_unit")) && !/^(?:daily|once daily|twice daily|three times daily|weekly)$/.test(reviewedChoice(x, "dosage_form").toLowerCase()) && x.start_date && Number(x.dose_quantity) > 0 &&
-        (!x.schedule_times_text.trim() || (x.recurrence && x.schedule_times_text.split(",").every((time: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(time.trim())))) &&
-        (!x.recurrence || x.schedule_times_text.trim()) &&
-        (!(medicines.data || []).some((m: Any) => m.name.toLowerCase() === x.name.toLowerCase() && m.strength === x.strength) || x.duplicate_action),
-    );
+  const itemMissing = (x: Any) => {
+    const missing: string[] = [];
+    if (!x.name.trim()) missing.push("Medicine name");
+    if (!x.strength.trim()) missing.push("Strength");
+    if (!(Number(x.dose_quantity) > 0)) missing.push("Amount per dose");
+    const unit = reviewedChoice(x, "dose_unit");
+    if (!unit || /^\d+(?:\.\d+)?$/.test(unit)) missing.push("Dose unit");
+    if (!x.start_date) missing.push("Start date");
+    if (/^(?:daily|once daily|twice daily|three times daily|weekly)$/.test(reviewedChoice(x, "dosage_form").toLowerCase())) missing.push("Medicine form");
+    const times = x.schedule_times_text.trim() ? x.schedule_times_text.split(",").map((t: string) => t.trim()) : [];
+    if (times.length && (!x.recurrence || times.some((t: string) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(t)))) missing.push("Valid dose time(s) & pattern");
+    if (x.recurrence && !times.length) missing.push("At least one dose time");
+    if (x.recurrence === "weekdays" && !(x.weekdays || []).length) missing.push("Weekdays");
+    if ((medicines.data || []).some((med: Any) => med.name.toLowerCase() === x.name.toLowerCase() && med.strength === x.strength) && !x.duplicate_action) missing.push("Duplicate action");
+    return missing;
+  };
+  const missingSummary = (review?.items || []).flatMap((x: Any, i: number) => {
+    const miss = itemMissing(x);
+    return miss.length ? [`Medicine ${i + 1}: ${miss.join(", ")}`] : [];
+  });
+  const valid = Boolean(review?.items?.length) && missingSummary.length === 0;
   const field = (
     item: Any,
     index: number,
     key: string,
     label: string,
     type = "text",
-  ) => (
-    <label>
-      {label}
-      <input
-        type={type}
-        required={["name", "strength", "dose_quantity"].includes(key)}
-        min={key === "dose_quantity" ? "0.001" : undefined}
-        step={key === "dose_quantity" ? "any" : undefined}
-        value={item[key] ?? ""}
-        onChange={(e) =>
-          update(
-            index,
-            key,
-            type === "number" ? Number(e.target.value) : e.target.value,
-          )
-        }
-      />
-    </label>
-  );
-  const choiceField = (item: Any, index: number, key: string, label: string, options: string[]) => {
-    const current = String(item[key] || "");
-    return <label>{label}
-      <select value={current} onChange={(e) => update(index, key, e.target.value)}>
-        <option value="">Not specified</option>
-        {options.map((option) => <option key={option} value={option}>{option}</option>)}
-        {current && current !== "__other" && !options.includes(current) && <option value={current}>As scanned: {current}</option>}
-        <option value="__other">Other (type below)</option>
-      </select>
-      {current === "__other" && <input aria-label={`${label} other value`} value={item[`${key}_other`] || ""} onChange={(e) => update(index, `${key}_other`, e.target.value)} placeholder="Enter exactly as written" />}
-    </label>;
+    req = false,
+    placeholder = "",
+  ) => {
+    const id = `rx-${index}-${key}`;
+    return (
+      <div className="field">
+        <FieldLabel htmlFor={id} text={label} required={req} />
+        <input
+          id={id}
+          type={type}
+          required={req}
+          placeholder={placeholder}
+          min={key === "dose_quantity" ? "0.001" : undefined}
+          step={key === "dose_quantity" ? "any" : undefined}
+          value={item[key] ?? ""}
+          onChange={(e) => update(index, key, e.target.value)}
+        />
+      </div>
+    );
   };
-  const scheduleTimes = (item: Any) => item.schedule_times_text ? String(item.schedule_times_text).split(",").map((value) => value.trim()) : [];
+  const choiceField = (item: Any, index: number, key: string, label: string, options: readonly string[], req = false) => {
+    const current = String(item[key] || "");
+    const id = `rx-${index}-${key}`;
+    return (
+      <div className="field">
+        <FieldLabel htmlFor={id} text={label} required={req} />
+        <select id={id} value={current} onChange={(e) => update(index, key, e.target.value)}>
+          <option value="">Not specified</option>
+          {options.map((option) => <option key={option} value={option}>{option}</option>)}
+          {current && current !== "__other" && !options.includes(current) && <option value={current}>As scanned: {current}</option>}
+          <option value="__other">Other (type below)</option>
+        </select>
+        {current === "__other" && <input aria-label={`${label} other value`} value={item[`${key}_other`] || ""} onChange={(e) => update(index, `${key}_other`, e.target.value)} placeholder="Enter exactly as written" />}
+      </div>
+    );
+  };
+  const scheduleTimes = (item: Any) => item.schedule_times_text ? String(item.schedule_times_text).split(",").map((val) => val.trim()) : [];
   const setScheduleTime = (item: Any, index: number, timeIndex: number, value: string) => {
     const times = scheduleTimes(item);
     times[timeIndex] = value;
     update(index, "schedule_times_text", times.join(", "));
+  };
+  const addPresetTime = (item: Any, index: number, clock: string) => {
+    const times = scheduleTimes(item).filter(Boolean);
+    if (!times.includes(clock) && times.length < 8) {
+      update(index, "schedule_times_text", [...times, clock].join(", "));
+    }
   };
   return (
     <>
@@ -1579,10 +2233,10 @@ function Scanner() {
           <label className="file-label" htmlFor="file">
             {file ? file.name : "Choose image"}
           </label>
-          {file && (
+          {previewUrl && (
             <img
               className="preview"
-              src={URL.createObjectURL(file)}
+              src={previewUrl}
               alt="Prescription preview"
             />
           )}
@@ -1657,8 +2311,7 @@ function Scanner() {
             <div>
               <h2>Review extracted medicines</h2>
               <p className="muted">
-                Required fields must be checked against the prescription before
-                confirmation.
+                Fields marked <span className="req">*</span> are required before confirming.
               </p>
             </div>
             <button
@@ -1693,89 +2346,133 @@ function Scanner() {
                   <p className="fine">Gemini noted: {item.uncertainty}</p>
                 )}
                 <div className="form-grid">
-                  {field(item, index, "name", "Medicine name (as printed)")}
-                  {field(item, index, "generic_name", "Generic name (optional, only if printed)")}
-                  {field(item, index, "strength", "Strength (for example, 500 mg)")}
-                  {field(
-                    item,
-                    index,
-                    "dose_quantity",
-                    "Amount per dose (greater than zero)",
-                    "number",
-                  )}
-                  {choiceField(item, index, "dosage_form", "Medicine form (choose what is written)", ["Tablet", "Capsule", "Syrup", "Liquid", "Injection", "Cream", "Ointment", "Drops", "Inhaler", "Patch"])}
-                  {choiceField(item, index, "dose_unit", "Dose unit (choose the unit for each dose)", ["tablet", "capsule", "mL", "mg", "g", "drop", "puff", "patch", "application"])}
-                  {choiceField(item, index, "route", "How it is taken (only if known)", ["Oral", "Topical", "Inhaled", "Nasal", "Eye", "Ear", "Injection"])}
-                  {choiceField(item, index, "frequency", "How often (as written)", ["daily", "Once daily", "Twice daily", "Three times daily", "Weekly", "Selected weekdays", "As needed", "One time"])}
-                  <label>Schedule pattern (only if the timing is clear)
-                    <select value={item.recurrence || ""} onChange={(e) => update(index, "recurrence", e.target.value)}>
+                  {field(item, index, "name", "Medicine name", "text", true, "e.g. Metformin")}
+                  {field(item, index, "generic_name", "Generic name (optional)")}
+                  {field(item, index, "strength", "Strength", "text", true, "e.g. 500 mg (or N/A if unprinted)")}
+                  {field(item, index, "dose_quantity", "Amount per dose", "number", true, "e.g. 1")}
+                  {choiceField(item, index, "dosage_form", "Medicine form", DOSAGE_FORMS.filter((x) => x !== "Other"))}
+                  {choiceField(item, index, "dose_unit", "Dose unit", DOSE_UNITS, true)}
+                  {choiceField(item, index, "route", "How it is taken", ROUTES.filter((x) => x !== "Other"))}
+                  {choiceField(item, index, "frequency", "How often", FREQUENCIES)}
+                  <div className="field">
+                    <FieldLabel htmlFor={`rx-${index}-meal`} text="When to take (food timing)" />
+                    <select id={`rx-${index}-meal`} value={item.meal_timing || ""} onChange={(e) => update(index, "meal_timing", e.target.value)}>
+                      <option value="">Anytime / not specified</option>
+                      {MEAL_TIMINGS.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <FieldLabel htmlFor={`rx-${index}-recurrence`} text="Schedule pattern" />
+                    <select id={`rx-${index}-recurrence`} value={item.recurrence || ""} onChange={(e) => update(index, "recurrence", e.target.value)}>
                       <option value="">No schedule yet</option><option value="daily">Every day</option><option value="weekdays">Selected weekdays</option><option value="one_time">One time</option>
                     </select>
-                  </label>
-                  {(item.recurrence || item.schedule_times_text?.trim()) && <div>
-                    <label>Confirmed dose time(s) (use the exact clock time)</label>
-                    {(scheduleTimes(item).length ? scheduleTimes(item) : [""]).map((doseTime: string, timeIndex: number) => <div key={timeIndex}>
-                      <label>Dose {timeIndex + 1} time
-                        <input type="time" value={doseTime} onChange={(e) => setScheduleTime(item, index, timeIndex, e.target.value)} />
-                      </label>
-                      {scheduleTimes(item).length > 0 && <button type="button" onClick={() => update(index, "schedule_times_text", scheduleTimes(item).filter((_: string, i: number) => i !== timeIndex).join(", "))}>Remove time</button>}
-                    </div>)}
-                    {scheduleTimes(item).length < 8 && <button type="button" onClick={() => update(index, "schedule_times_text", [...scheduleTimes(item), ""].join(", "))}>Add another time</button>}
-                  </div>}
-                  {item.schedule_times_text?.trim() && !item.recurrence && <p className="fine">Choose a schedule pattern for these times, or clear the times to save without a schedule.</p>}
-                  {item.recurrence && !item.schedule_times_text?.trim() && <p className="fine">Choose at least one exact dose time, or select No schedule yet.</p>}
-                  {Number(item.dose_quantity) <= 0 && <p className="fine">Dose quantity must be greater than zero.</p>}
-                  {/^(?:daily|once daily|twice daily|three times daily|weekly)$/.test(reviewedChoice(item, "dosage_form").toLowerCase()) && <p className="fine">Choose the medicine form here. “Daily” belongs under How often.</p>}
-                  {/^\d+(?:\.\d+)?$/.test(reviewedChoice(item, "dose_unit")) && <p className="fine">Choose a dose unit such as tablet, capsule, or mL. A number belongs under Amount per dose.</p>}
-                  {item.recurrence === "weekdays" && <fieldset>
+                  </div>
+                  {(item.recurrence || item.schedule_times_text?.trim()) && (
+                    <div className="field full">
+                      <FieldLabel htmlFor={`rx-${index}-time-0`} text="Confirmed dose time(s)" required />
+                      <div className="quick-pills">
+                        {[
+                          ["Morning 08:00", "08:00"],
+                          ["Afternoon 13:00", "13:00"],
+                          ["Evening 18:00", "18:00"],
+                          ["Night 21:00", "21:00"],
+                        ].map(([label, clock]) => (
+                          <button type="button" key={clock} onClick={() => addPresetTime(item, index, clock)}>
+                            + {label}
+                          </button>
+                        ))}
+                      </div>
+                      {(scheduleTimes(item).length ? scheduleTimes(item) : [""]).map((doseTime: string, timeIndex: number) => (
+                        <div className="time-row" key={timeIndex}>
+                          <div className="field">
+                            <FieldLabel htmlFor={`rx-${index}-time-${timeIndex}`} text={`Dose ${timeIndex + 1} time`} />
+                            <input id={`rx-${index}-time-${timeIndex}`} type="time" value={doseTime} onChange={(e) => setScheduleTime(item, index, timeIndex, e.target.value)} />
+                          </div>
+                          {scheduleTimes(item).length > 0 && (
+                            <button type="button" className="secondary" onClick={() => update(index, "schedule_times_text", scheduleTimes(item).filter((_: string, i: number) => i !== timeIndex).join(", "))}>
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                      {scheduleTimes(item).length < 8 && (
+                        <div>
+                          <button type="button" className="secondary" onClick={() => update(index, "schedule_times_text", [...scheduleTimes(item), ""].join(", "))}>
+                            Add another time
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {item.schedule_times_text?.trim() && !item.recurrence && <p className="fine full">Choose a schedule pattern for these times, or clear the times to save without a schedule.</p>}
+                  {item.recurrence && !item.schedule_times_text?.trim() && <p className="fine full">Choose at least one exact dose time above, or select No schedule yet.</p>}
+                  {Number(item.dose_quantity) <= 0 && <p className="fine full">Dose quantity must be greater than zero.</p>}
+                  {/^(?:daily|once daily|twice daily|three times daily|weekly)$/.test(reviewedChoice(item, "dosage_form").toLowerCase()) && <p className="fine full">Choose the medicine form here. “Daily” belongs under How often.</p>}
+                  {/^\d+(?:\.\d+)?$/.test(reviewedChoice(item, "dose_unit")) && <p className="fine full">Choose a dose unit such as tablet, capsule, or mL. A number belongs under Amount per dose.</p>}
+                  {item.recurrence === "weekdays" && <fieldset className="full weekdays">
                     <legend>Choose the scheduled weekdays</legend>
                     {["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"].map((day, dayIndex) => <label className="check" key={day}>
                       <input type="checkbox" checked={(item.weekdays || []).includes(dayIndex)} onChange={(e) => update(index, "weekdays", e.target.checked ? [...(item.weekdays || []), dayIndex].sort() : (item.weekdays || []).filter((value: number) => value !== dayIndex))} />{day}
                     </label>)}
                   </fieldset>}
-                  {field(item, index, "timing", "Timing on prescription (optional)")}
-                  {field(item, index, "duration", "Duration on prescription (optional)")}
-                  {item.source_text && <p className="fine">Source text: {item.source_text}</p>}
-                  {(medicines.data || []).some((m: Any) => m.name.toLowerCase() === item.name.toLowerCase() && m.strength === item.strength) && <label>Existing medicine found
-                    <select value={item.duplicate_action || ""} onChange={(e) => update(index, "duplicate_action", e.target.value)}>
+                  {(item.source_text || item.timing || item.duration) && (
+                    <div className="scan-summary full">
+                      {item.source_text && <span><b>Scanned line:</b> {item.source_text}</span>}
+                      {(item.timing || item.duration) && (
+                        <span>
+                          {item.timing ? `Written timing: ${item.timing}` : ""}
+                          {item.timing && item.duration ? " · " : ""}
+                          {item.duration ? `Duration: ${item.duration}` : ""}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {(medicines.data || []).some((m: Any) => m.name.toLowerCase() === item.name.toLowerCase() && m.strength === item.strength) && <div className="field full">
+                    <FieldLabel htmlFor={`rx-${index}-dup`} text="Existing medicine found" required />
+                    <select id={`rx-${index}-dup`} value={item.duplicate_action || ""} onChange={(e) => update(index, "duplicate_action", e.target.value)}>
                       <option value="">Choose an action</option><option value="update">Update existing medicine</option><option value="create">Keep a separate medicine</option>
                     </select>
-                  </label>}
-                  {item.duplicate_action === "update" && (medicines.data || []).filter((m: Any) => m.name.toLowerCase() === item.name.toLowerCase() && m.strength === item.strength).length > 1 && <label>Medicine record to update
-                    <select value={item.existing_medication_id || ""} onChange={(e) => update(index, "existing_medication_id", Number(e.target.value))}>
+                  </div>}
+                  {item.duplicate_action === "update" && (medicines.data || []).filter((m: Any) => m.name.toLowerCase() === item.name.toLowerCase() && m.strength === item.strength).length > 1 && <div className="field full">
+                    <FieldLabel htmlFor={`rx-${index}-dupid`} text="Medicine record to update" required />
+                    <select id={`rx-${index}-dupid`} value={item.existing_medication_id || ""} onChange={(e) => update(index, "existing_medication_id", Number(e.target.value))}>
                       <option value="">Choose record</option>
                       {(medicines.data || []).filter((m: Any) => m.name.toLowerCase() === item.name.toLowerCase() && m.strength === item.strength).map((m: Any) => <option value={m.id} key={m.id}>{m.name} · {m.strength} · #{m.id}</option>)}
                     </select>
-                  </label>}
-                  <label>
-                    Start date (confirm before saving)
+                  </div>}
+                  <div className="field">
+                    <FieldLabel htmlFor={`rx-${index}-start`} text="Start date" required />
+                    <div className="date-with-today">
+                      <input
+                        id={`rx-${index}-start`}
+                        type="date"
+                        required
+                        value={item.start_date}
+                        onChange={(e) => update(index, "start_date", e.target.value)}
+                      />
+                      <button type="button" className="secondary" onClick={() => update(index, "start_date", todayIso())}>
+                        Today
+                      </button>
+                    </div>
+                  </div>
+                  <div className="field">
+                    <FieldLabel htmlFor={`rx-${index}-end`} text="End date (optional)" />
                     <input
-                      type="date"
-                      value={item.start_date}
-                      onChange={(e) =>
-                        update(index, "start_date", e.target.value)
-                      }
-                    />
-                  </label>
-                  <label>
-                    End date (only if known)
-                    <input
+                      id={`rx-${index}-end`}
                       type="date"
                       value={item.end_date || ""}
-                      onChange={(e) =>
-                        update(index, "end_date", e.target.value || null)
-                      }
+                      onChange={(e) => update(index, "end_date", e.target.value || null)}
                     />
-                  </label>
-                  <label className="full">
-                    Other instructions (as written)
+                  </div>
+                  <div className="field full">
+                    <FieldLabel htmlFor={`rx-${index}-notes`} text="Other instructions" />
                     <textarea
+                      id={`rx-${index}-notes`}
+                      placeholder="Any extra notes (optional)"
                       value={item.instructions}
-                      onChange={(e) =>
-                        update(index, "instructions", e.target.value)
-                      }
+                      onChange={(e) => update(index, "instructions", e.target.value)}
                     />
-                  </label>
+                  </div>
                 </div>
                 <button
                   className="danger-link"
@@ -1795,6 +2492,11 @@ function Scanner() {
           </div>
           {!review.items.length && (
             <Empty text="No candidate was readable. Add a medicine manually or use a clearer image." />
+          )}
+          {missingSummary.length > 0 && (
+            <div className="missing-hint" role="status">
+              Required before confirming — {missingSummary.join(" · ")}
+            </div>
           )}
           <div className="modal-actions">
             <span className="fine">
@@ -1856,6 +2558,13 @@ function Assistant() {
       show(e.message);
     },
   });
+  const delConv = useMutation({
+    mutationFn: (id: number) => api(`/api/conversations/${id}`, { method: "DELETE" }),
+    onSuccess: (_, id) => {
+      if (active === id) setActive(undefined);
+      void qc.invalidateQueries({ queryKey: ["conversations"] });
+    },
+  });
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages.data, pending]);
@@ -1889,16 +2598,45 @@ function Assistant() {
             <p className="fine">Your past conversations will appear here.</p>
           )}
           {(conversations.data || []).map((c: Any) => (
-            <button
-              key={c.id}
-              className={active === c.id ? "active" : ""}
-              onClick={() => setActive(c.id)}
-            >
-              {c.title}
-            </button>
+            <div className="chat-item-row" key={c.id}>
+              <button
+                className={active === c.id ? "active" : ""}
+                onClick={() => setActive(c.id)}
+              >
+                {c.title}
+              </button>
+              <button
+                type="button"
+                className="chat-del"
+                title="Delete conversation"
+                onClick={() => delConv.mutate(c.id)}
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
           ))}
         </aside>
         <section className="chat-card">
+          <div className="chat-mobile-bar">
+            <button type="button" className="secondary" onClick={() => setActive(undefined)}>
+              <Plus size={14} /> New
+            </button>
+            <select
+              aria-label="Conversation history"
+              value={active ?? ""}
+              onChange={(e) => setActive(e.target.value ? Number(e.target.value) : undefined)}
+            >
+              <option value="">New conversation</option>
+              {(conversations.data || []).map((c: Any) => (
+                <option key={c.id} value={c.id}>{c.title}</option>
+              ))}
+            </select>
+            {active && (
+              <button type="button" className="chat-del" title="Delete conversation" onClick={() => delConv.mutate(active)}>
+                <Trash2 size={15} />
+              </button>
+            )}
+          </div>
           <div className="chat-notice">
             <ShieldCheck /> AI can provide general medication information, not
             diagnosis or dose changes. In an emergency, contact local emergency
@@ -2212,16 +2950,41 @@ function timezones(current: string) {
 }
 function Profile() {
   const qc = useQueryClient(),
+    me = q("me", "/api/auth/me"),
     profile = q("profile", "/api/profile"),
     allergies = q("allergies", "/api/allergies"),
     conditions = q("conditions", "/api/conditions");
+  const [form, setForm] = useState({ full_name: "", date_of_birth: "", timezone: "Asia/Kolkata" });
+  const [dirty, setDirty] = useState(false);
   const [name, setName] = useState(""),
     [reaction, setReaction] = useState(""),
     [condition, setCondition] = useState("");
+  useEffect(() => {
+    if (profile.data && !dirty) {
+      setForm({
+        full_name: profile.data.full_name || "",
+        date_of_birth: profile.data.date_of_birth || "",
+        timezone: profile.data.timezone || "Asia/Kolkata",
+      });
+    }
+  }, [profile.data, dirty]);
   const save = useMutation({
-    mutationFn: (x: Any) =>
-      api("/api/profile", { method: "PUT", body: JSON.stringify(x) }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["profile"] }),
+    mutationFn: () =>
+      api("/api/profile", {
+        method: "PUT",
+        body: JSON.stringify({
+          full_name: form.full_name,
+          date_of_birth: form.date_of_birth || null,
+          timezone: form.timezone,
+        }),
+      }),
+    onSuccess: () => {
+      setDirty(false);
+      void qc.invalidateQueries({ queryKey: ["profile"] });
+      void qc.invalidateQueries({ queryKey: ["me"] });
+      void qc.invalidateQueries({ queryKey: ["doses"] });
+      void qc.invalidateQueries({ queryKey: ["dashboard"] });
+    },
   });
   const addAllergy = useMutation({
     mutationFn: () =>
@@ -2232,7 +2995,8 @@ function Profile() {
     onSuccess: () => {
       setName("");
       setReaction("");
-      qc.invalidateQueries({ queryKey: ["allergies"] });
+      void qc.invalidateQueries({ queryKey: ["allergies"] });
+      void qc.invalidateQueries({ queryKey: ["safety"] });
     },
   });
   const addCondition = useMutation({
@@ -2243,16 +3007,19 @@ function Profile() {
       }),
     onSuccess: () => {
       setCondition("");
-      qc.invalidateQueries({ queryKey: ["conditions"] });
+      void qc.invalidateQueries({ queryKey: ["conditions"] });
+      void qc.invalidateQueries({ queryKey: ["safety"] });
     },
   });
   const updateNamedRecord = (kind: "allergies" | "conditions", id: number, recordName: string, detail: string) =>
     api(`/api/${kind}/${id}`, { method: "PUT", body: JSON.stringify({ name: recordName, ...(kind === "allergies" ? { reaction: detail } : { notes: detail }) }) })
-      .then(() => qc.invalidateQueries());
+      .then(() => {
+        void qc.invalidateQueries({ queryKey: [kind] });
+        void qc.invalidateQueries({ queryKey: ["safety"] });
+      });
   if (profile.isLoading) return <Loading />;
   if (profile.isError)
     return <ErrorBox error={profile.error} retry={profile.refetch} />;
-  const p = profile.data;
   return (
     <>
       <PageHead
@@ -2266,49 +3033,58 @@ function Profile() {
             className="form-grid"
             onSubmit={(e) => {
               e.preventDefault();
-              save.mutate(p);
+              save.mutate();
             }}
           >
-            <label className="full">
-              Full name
+            {me.data?.email && (
+              <div className="field full">
+                <FieldLabel htmlFor="prof-email" text="Account email" />
+                <input id="prof-email" value={me.data.email} readOnly disabled />
+              </div>
+            )}
+            <div className="field full">
+              <FieldLabel htmlFor="prof-name" text="Full name" />
               <input
-                value={p.full_name}
+                id="prof-name"
+                value={form.full_name}
                 onChange={(e) => {
-                  p.full_name = e.target.value;
-                  qc.setQueryData(["profile", "/api/profile"], { ...p });
+                  setDirty(true);
+                  setForm({ ...form, full_name: e.target.value });
                 }}
               />
-            </label>
-            <label>
-              Date of birth
+            </div>
+            <div className="field">
+              <FieldLabel htmlFor="prof-dob" text="Date of birth" />
               <input
+                id="prof-dob"
                 type="date"
-                value={p.date_of_birth || ""}
+                value={form.date_of_birth}
                 onChange={(e) => {
-                  p.date_of_birth = e.target.value || null;
-                  qc.setQueryData(["profile", "/api/profile"], { ...p });
+                  setDirty(true);
+                  setForm({ ...form, date_of_birth: e.target.value });
                 }}
               />
-            </label>
-            <label>
-              Time zone
+            </div>
+            <div className="field">
+              <FieldLabel htmlFor="prof-tz" text="Time zone" />
               <select
-                value={p.timezone}
+                id="prof-tz"
+                value={form.timezone}
                 onChange={(e) => {
-                  p.timezone = e.target.value;
-                  qc.setQueryData(["profile", "/api/profile"], { ...p });
+                  setDirty(true);
+                  setForm({ ...form, timezone: e.target.value });
                 }}
               >
-                {timezones(p.timezone).map((z) => (
+                {timezones(form.timezone).map((z) => (
                   <option key={z} value={z}>{z.replace(/_/g, " ")}</option>
                 ))}
               </select>
-            </label>
+            </div>
             <div className="save-row full">
               <button className="primary" disabled={save.isPending}>
-                Save profile
+                {save.isPending ? "Saving…" : "Save profile"}
               </button>
-              {save.isSuccess && !save.isPending && <span className="saved"><Check size={16} /> Profile saved.</span>}
+              {save.isSuccess && !save.isPending && !dirty && <span className="saved"><Check size={16} /> Profile saved.</span>}
             </div>
             {save.isError && <div className="full"><ErrorBox error={save.error} /></div>}
           </form>
@@ -2338,6 +3114,7 @@ function Profile() {
           add={
             <div className="inline-form">
               <input
+                required
                 placeholder="Allergy name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
@@ -2347,14 +3124,15 @@ function Profile() {
                 value={reaction}
                 onChange={(e) => setReaction(e.target.value)}
               />
-              <button className="primary">Add</button>
+              <button className="primary" disabled={addAllergy.isPending}>Add</button>
             </div>
           }
           error={addAllergy.isError ? addAllergy.error.message : ""}
           onDelete={(id) =>
-            api("/api/allergies/" + id, { method: "DELETE" }).then(() =>
-              qc.invalidateQueries(),
-            )
+            api("/api/allergies/" + id, { method: "DELETE" }).then(() => {
+              void qc.invalidateQueries({ queryKey: ["allergies"] });
+              void qc.invalidateQueries({ queryKey: ["safety"] });
+            })
           }
         />
         <RecordList
@@ -2368,18 +3146,20 @@ function Profile() {
           add={
             <div className="inline-form">
               <input
+                required
                 placeholder="Condition name"
                 value={condition}
                 onChange={(e) => setCondition(e.target.value)}
               />
-              <button className="primary">Add</button>
+              <button className="primary" disabled={addCondition.isPending}>Add</button>
             </div>
           }
           error={addCondition.isError ? addCondition.error.message : ""}
           onDelete={(id) =>
-            api("/api/conditions/" + id, { method: "DELETE" }).then(() =>
-              qc.invalidateQueries(),
-            )
+            api("/api/conditions/" + id, { method: "DELETE" }).then(() => {
+              void qc.invalidateQueries({ queryKey: ["conditions"] });
+              void qc.invalidateQueries({ queryKey: ["safety"] });
+            })
           }
         />
       </section>
@@ -2473,24 +3253,502 @@ const CONSENT_CATEGORIES = [
   ["stock", "Stock levels", "How much medicine you have left"],
   ["knowledge", "My documents", "Notes you uploaded to the Knowledge base"],
 ] as const;
+function NotificationSettingsCard() {
+  const qc = useQueryClient();
+  const prefs = q("notif-prefs", "/api/notifications/preferences");
+  const history = q("notif-history", "/api/notifications/history");
+  const installPrompt = useInstallPrompt();
+  const nativeAndroid = isAndroidWebView();
+  const [form, setForm] = useState({
+    enabled: true,
+    due_reminders: true,
+    overdue_reminders: true,
+    missed_reminders: true,
+    low_stock_reminders: true,
+    lead_minutes: 0,
+    quiet_hours_enabled: false,
+    quiet_start: "22:00",
+    quiet_end: "07:00",
+  });
+  const [currentEndpoint, setCurrentEndpoint] = useState("");
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushError, setPushError] = useState("");
+  const [testNotice, setTestNotice] = useState("");
+  const [savedFlag, setSavedFlag] = useState(false);
+
+  useEffect(() => {
+    if (!prefs.data) return;
+    setForm({
+      enabled: !!prefs.data.enabled,
+      due_reminders: !!prefs.data.due_reminders,
+      overdue_reminders: !!prefs.data.overdue_reminders,
+      missed_reminders: !!prefs.data.missed_reminders,
+      low_stock_reminders: !!prefs.data.low_stock_reminders,
+      lead_minutes: Number(prefs.data.lead_minutes ?? 0),
+      quiet_hours_enabled: !!prefs.data.quiet_hours_enabled,
+      quiet_start: prefs.data.quiet_start || "22:00",
+      quiet_end: prefs.data.quiet_end || "07:00",
+    });
+  }, [prefs.data]);
+
+  useEffect(() => {
+    if (nativeAndroid || !("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    navigator.serviceWorker.ready
+      .then((reg) => reg.pushManager.getSubscription())
+      .then((sub) => setCurrentEndpoint(sub?.endpoint || ""))
+      .catch(() => undefined);
+  }, [nativeAndroid]);
+
+  const buildPayload = () => ({
+    enabled: form.enabled,
+    due_reminders: form.due_reminders,
+    overdue_reminders: form.overdue_reminders,
+    missed_reminders: form.missed_reminders,
+    low_stock_reminders: form.low_stock_reminders,
+    lead_minutes: form.lead_minutes,
+    quiet_hours_enabled: form.quiet_hours_enabled,
+    quiet_start: form.quiet_start,
+    quiet_end: form.quiet_end,
+    ntfy_enabled: false,
+    ntfy_server_url: "https://ntfy.sh",
+    ntfy_topic: "",
+    ntfy_token: null,
+    public_base_url: window.location.origin,
+  });
+
+  const savePrefs = useMutation({
+    mutationFn: () =>
+      api("/api/notifications/preferences", {
+        method: "PUT",
+        body: JSON.stringify(buildPayload()),
+      }),
+    onSuccess: () => {
+      setSavedFlag(true);
+      androidBridge()?.syncNow?.();
+      void qc.invalidateQueries({ queryKey: ["notif-prefs"] });
+    },
+  });
+
+  const removeSub = useMutation({
+    mutationFn: (id: number) =>
+      api(`/api/notifications/subscriptions/${id}`, { method: "DELETE" }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["notif-prefs"] }),
+  });
+
+  const sendTest = useMutation({
+    mutationFn: async () => {
+      await api("/api/notifications/preferences", {
+        method: "PUT",
+        body: JSON.stringify(buildPayload()),
+      });
+      if (nativeAndroid && androidBridge()?.sendTestNotification) {
+        androidBridge().sendTestNotification();
+        return { channels: ["android-app"] };
+      }
+      return api("/api/notifications/test", { method: "POST" });
+    },
+    onSuccess: (res) => {
+      const label = (res.channels || []).includes("android-app")
+        ? "MediMate Android app"
+        : (res.channels || []).join(" + ") || "MediMate Push";
+      setTestNotice(`Test notification sent directly from ${label}.`);
+      void qc.invalidateQueries({ queryKey: ["notif-prefs"] });
+      void qc.invalidateQueries({ queryKey: ["notif-history"] });
+    },
+  });
+
+  const enableDevicePush = async () => {
+    setPushError("");
+    setTestNotice("");
+    if (!window.isSecureContext) {
+      setPushError("Open MediMate via HTTPS to enable notifications on phones.");
+      return;
+    }
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || typeof Notification === "undefined") {
+      setPushError(
+        isIosBrowser() && !isStandalonePwa()
+          ? "On iPhone/iPad, tap Share → Add to Home Screen first, then open MediMate from your Home Screen."
+          : "This browser does not support Web Push notifications.",
+      );
+      return;
+    }
+    const vapidKey = prefs.data?.vapid_public_key;
+    if (!vapidKey) {
+      setPushError("Server push key is still loading. Try again in a moment.");
+      return;
+    }
+    setPushBusy(true);
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setPushError("Notification permission was not granted in browser settings.");
+        return;
+      }
+      const reg = await navigator.serviceWorker.register("/sw.js");
+      await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidKey),
+        });
+      }
+      const json = sub.toJSON();
+      await api("/api/notifications/subscriptions", {
+        method: "POST",
+        body: JSON.stringify({
+          endpoint: sub.endpoint,
+          keys: json.keys || {},
+          device_label: detectDeviceLabel(),
+        }),
+      });
+      setCurrentEndpoint(sub.endpoint);
+      void qc.invalidateQueries({ queryKey: ["notif-prefs"] });
+    } catch (err: any) {
+      setPushError(err?.message || "Could not enable device notifications.");
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const disableDevicePush = async () => {
+    setPushError("");
+    setPushBusy(true);
+    try {
+      if ("serviceWorker" in navigator) {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        if (sub) {
+          await api("/api/notifications/unsubscribe", {
+            method: "POST",
+            body: JSON.stringify({ endpoint: sub.endpoint }),
+          });
+          await sub.unsubscribe();
+        }
+      }
+      setCurrentEndpoint("");
+      void qc.invalidateQueries({ queryKey: ["notif-prefs"] });
+    } catch (err: any) {
+      setPushError(err?.message || "Could not unsubscribe this device.");
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const subscriptions = prefs.data?.subscriptions || [];
+  const thisDeviceSubscribed = Boolean(
+    currentEndpoint && subscriptions.some((s: Any) => s.endpoint === currentEndpoint),
+  );
+  const iosNeedsHomeScreen = isIosBrowser() && !isStandalonePwa();
+  const perm = typeof Notification !== "undefined" ? Notification.permission : "unsupported";
+
+  return (
+    <article className="card">
+      <Bell />
+      <h2>Phone &amp; smartwatch alerts</h2>
+      <p>
+        Get due, overdue, missed-dose, and low-stock notifications on Android,
+        iPhone, Wear OS, Galaxy Watch, and Apple Watch — with one-tap{" "}
+        <b>Mark Taken</b> and <b>Skip</b> actions.
+      </p>
+
+      <label className="notif-switch">
+        <input
+          type="checkbox"
+          checked={form.enabled}
+          onChange={(e) => {
+            setSavedFlag(false);
+            setForm({ ...form, enabled: e.target.checked });
+          }}
+        />
+        <span /> Enable medication reminders
+      </label>
+
+      <div className={"consent-list" + (form.enabled ? "" : " off")}>
+        <label className="check">
+          <input
+            type="checkbox"
+            disabled={!form.enabled}
+            checked={form.due_reminders}
+            onChange={(e) => {
+              setSavedFlag(false);
+              setForm({ ...form, due_reminders: e.target.checked });
+            }}
+          />
+          <span>
+            <b>Dose due reminders</b>
+            <small>Alert when a scheduled dose is coming up or due</small>
+          </span>
+        </label>
+
+        {form.due_reminders && (
+          <div className="notif-box">
+            <label>
+              Remind before dose time
+              <select
+                disabled={!form.enabled}
+                value={form.lead_minutes}
+                onChange={(e) => {
+                  setSavedFlag(false);
+                  setForm({ ...form, lead_minutes: Number(e.target.value) });
+                }}
+              >
+                <option value={0}>At exact scheduled time (0 min)</option>
+                <option value={5}>5 minutes before</option>
+                <option value={10}>10 minutes before</option>
+                <option value={15}>15 minutes before</option>
+                <option value={30}>30 minutes before</option>
+              </select>
+            </label>
+          </div>
+        )}
+
+        <label className="check">
+          <input
+            type="checkbox"
+            disabled={!form.enabled}
+            checked={form.overdue_reminders}
+            onChange={(e) => {
+              setSavedFlag(false);
+              setForm({ ...form, overdue_reminders: e.target.checked });
+            }}
+          />
+          <span>
+            <b>Overdue follow-up</b>
+            <small>Follow up once if a dose stays unconfirmed after due time</small>
+          </span>
+        </label>
+
+        <label className="check">
+          <input
+            type="checkbox"
+            disabled={!form.enabled}
+            checked={form.missed_reminders}
+            onChange={(e) => {
+              setSavedFlag(false);
+              setForm({ ...form, missed_reminders: e.target.checked });
+            }}
+          />
+          <span>
+            <b>Missed window alert</b>
+            <small>Notify when an unconfirmed dose enters the missed window</small>
+          </span>
+        </label>
+
+        <label className="check">
+          <input
+            type="checkbox"
+            disabled={!form.enabled}
+            checked={form.low_stock_reminders}
+            onChange={(e) => {
+              setSavedFlag(false);
+              setForm({ ...form, low_stock_reminders: e.target.checked });
+            }}
+          />
+          <span>
+            <b>Low-stock refill alerts</b>
+            <small>Daily reminder when a medicine hits its low-stock threshold</small>
+          </span>
+        </label>
+
+        <label className="check">
+          <input
+            type="checkbox"
+            disabled={!form.enabled}
+            checked={form.quiet_hours_enabled}
+            onChange={(e) => {
+              setSavedFlag(false);
+              setForm({ ...form, quiet_hours_enabled: e.target.checked });
+            }}
+          />
+          <span>
+            <b>Quiet hours</b>
+            <small>Pause scheduled reminders during sleep hours (in your profile timezone)</small>
+          </span>
+        </label>
+
+        {form.quiet_hours_enabled && (
+          <div className="notif-box time-pair">
+            <label>
+              Quiet start
+              <input
+                type="time"
+                disabled={!form.enabled}
+                value={form.quiet_start}
+                onChange={(e) => {
+                  setSavedFlag(false);
+                  setForm({ ...form, quiet_start: e.target.value });
+                }}
+              />
+            </label>
+            <label>
+              Quiet end
+              <input
+                type="time"
+                disabled={!form.enabled}
+                value={form.quiet_end}
+                onChange={(e) => {
+                  setSavedFlag(false);
+                  setForm({ ...form, quiet_end: e.target.value });
+                }}
+              />
+            </label>
+          </div>
+        )}
+      </div>
+
+      <div className="notif-box">
+        <h3><Smartphone size={16} /> Install on your phone</h3>
+        <div className="notif-row">
+          {installPrompt.ready && !installPrompt.installed && (
+            <button type="button" className="secondary" onClick={() => void installPrompt.install()}>
+              <Smartphone size={15} /> Install Web App
+            </button>
+          )}
+          {installPrompt.installed && (
+            <span className="pill-ok"><Check size={14} /> Installed on Home Screen</span>
+          )}
+        </div>
+        <ol className="notif-steps">
+          <li><b>Android:</b> open MediMate in Chrome and tap <b>Install Web App</b> (or menu → Add to Home screen), then tap <b>Enable on this device</b> below.</li>
+          <li><b>iPhone:</b> open in Safari, tap <b>Share → Add to Home Screen</b>, open MediMate from your Home Screen icon, then tap <b>Enable on this device</b> below.</li>
+        </ol>
+      </div>
+
+      {!nativeAndroid && (
+        <div className="notif-box">
+          <h3><Smartphone size={16} /> Direct Browser / Home Screen Push</h3>
+          <div className="notif-row">
+            {thisDeviceSubscribed ? (
+              <span className="pill-ok"><Check size={14} /> Subscribed on this device</span>
+            ) : (
+              <span className="pill-warn">Not subscribed on this device</span>
+            )}
+            {thisDeviceSubscribed ? (
+              <button type="button" className="secondary" disabled={pushBusy} onClick={disableDevicePush}>
+                Disable on this device
+              </button>
+            ) : (
+              <button type="button" className="secondary" disabled={pushBusy || !prefs.data?.vapid_public_key} onClick={enableDevicePush}>
+                {pushBusy ? "Connecting…" : "Enable on this device"}
+              </button>
+            )}
+          </div>
+          {iosNeedsHomeScreen && (
+            <p className="fine">
+              <b>iPhone &amp; Apple Watch:</b> Open in Safari, tap <b>Share → Add to Home Screen</b>,
+              then launch MediMate from your Home Screen icon to allow push notifications.
+            </p>
+          )}
+          {!window.isSecureContext && (
+            <p className="fine">
+              Mobile browsers require an <b>HTTPS</b> URL (or the <b>MediMate.apk</b> Android app above) to deliver push notifications.
+            </p>
+          )}
+          {perm === "denied" && (
+            <p className="fine">Notifications are blocked in browser settings — allow notifications for MediMate and retry.</p>
+          )}
+          {pushError && <ErrorBox error={{ message: pushError }} />}
+
+          {subscriptions.length > 0 && (
+            <div className="device-list">
+              {subscriptions.map((sub: Any) => (
+                <div className="device-row" key={sub.id}>
+                  <span>
+                    <b>{sub.device_label || "Browser device"}</b>
+                    <small>{sub.last_used_at ? `Last pushed ${new Date(sub.last_used_at).toLocaleString()}` : "Ready to receive alerts"}</small>
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary"
+                    title="Remove device"
+                    onClick={() => removeSub.mutate(sub.id)}
+                  >
+                    <Trash2 size={14} /> Remove
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="save-row">
+        <button
+          className="primary"
+          onClick={() => {
+            setTestNotice("");
+            savePrefs.mutate();
+          }}
+          disabled={savePrefs.isPending || prefs.isLoading}
+        >
+          Save notification settings
+        </button>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            setTestNotice("");
+            sendTest.mutate();
+          }}
+          disabled={sendTest.isPending || prefs.isLoading}
+        >
+          <Send size={14} /> {sendTest.isPending ? "Sending…" : "Send test alert"}
+        </button>
+        {savedFlag && !savePrefs.isPending && (
+          <span className="saved"><Check size={16} /> Notification settings saved.</span>
+        )}
+        {testNotice && !sendTest.isPending && (
+          <span className="saved"><Check size={16} /> {testNotice}</span>
+        )}
+      </div>
+      {(savePrefs.isError || sendTest.isError) && (
+        <ErrorBox error={savePrefs.error || sendTest.error} />
+      )}
+
+      {Array.isArray(history.data) && history.data.length > 0 && (
+        <div className="notif-box">
+          <h3>Recent notification log</h3>
+          <div className="delivery-list">
+            {history.data.slice(0, 6).map((item: Any) => (
+              <div className="delivery-row" key={item.id}>
+                <span>
+                  <b>{item.title}</b>
+                  <small>
+                    {item.channel || "push"} · {item.status} · {new Date(item.sent_at).toLocaleString()}
+                    {item.detail ? ` (${item.detail})` : ""}
+                  </small>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </article>
+  );
+}
+
 function SettingsPage() {
   const qc = useQueryClient(),
     consent = q("consent", "/api/consent");
+  const [personalContext, setPersonalContext] = useState(false);
   const [categories, setCategories] = useState<string[]>([]);
   useEffect(() => {
-    if (consent.data)
+    if (consent.data) {
+      setPersonalContext(!!consent.data.personal_context);
       setCategories((consent.data.categories || "").split(",").filter(Boolean));
+    }
   }, [consent.data]);
   const save = useMutation({
     mutationFn: () =>
       api("/api/consent", {
         method: "PUT",
         body: JSON.stringify({
-          personal_context: consent.data?.personal_context,
+          personal_context: personalContext,
           categories,
         }),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["consent"] }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["consent"] }),
   });
   if (consent.isLoading) return <Loading />;
   if (consent.isError)
@@ -2505,7 +3763,7 @@ function SettingsPage() {
     <>
       <PageHead
         title="Settings"
-        description="Decide what personal information the AI assistant may use."
+        description="Manage AI data sharing and phone or smartwatch notifications."
       />
       <section className="settings-grid">
         <article className="card">
@@ -2519,19 +3777,14 @@ function SettingsPage() {
           <label className="switch">
             <input
               type="checkbox"
-              checked={!!consent.data?.personal_context}
-              onChange={(e) => {
-                qc.setQueryData(["consent", "/api/consent"], {
-                  ...consent.data,
-                  personal_context: e.target.checked,
-                });
-              }}
+              checked={personalContext}
+              onChange={(e) => setPersonalContext(e.target.checked)}
             />
             <span /> Let the assistant use my information
           </label>
-          <div className={"consent-list" + (consent.data?.personal_context ? "" : " off")}>
+          <div className={"consent-list" + (personalContext ? "" : " off")}>
             <p className="fine">
-              {consent.data?.personal_context
+              {personalContext
                 ? "Choose what the assistant may use:"
                 : "Turn on the switch above to choose what the assistant may use."}
             </p>
@@ -2540,7 +3793,7 @@ function SettingsPage() {
                 <input
                   type="checkbox"
                   aria-label={label}
-                  disabled={!consent.data?.personal_context}
+                  disabled={!personalContext}
                   checked={categories.includes(c)}
                   onChange={() => toggle(c)}
                 />
@@ -2564,6 +3817,7 @@ function SettingsPage() {
           {save.isError && <ErrorBox error={save.error} />}
           <p className="fine">You can change this at any time.</p>
         </article>
+        <NotificationSettingsCard />
       </section>
     </>
   );
@@ -2600,16 +3854,18 @@ function MutationNotice() {
 }
 const client = new QueryClient({
   mutationCache: new MutationCache({
+    onSuccess: () => {
+      if (isAndroidWebView() && hasSession()) {
+        androidBridge()?.syncNow?.();
+      }
+    },
     onError: (error) =>
       window.dispatchEvent(
         new CustomEvent("mutation-error", { detail: error.message }),
       ),
-    onSuccess: () => {
-      void client.invalidateQueries();
-    },
   }),
   defaultOptions: {
-    queries: { staleTime: 10_000, refetchOnWindowFocus: false },
+    queries: { staleTime: 25_000, refetchOnWindowFocus: false },
   },
 });
 createRoot(document.getElementById("root")!).render(

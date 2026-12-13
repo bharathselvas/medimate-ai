@@ -165,13 +165,14 @@ def test_explicit_duplicate_update_reuses_medication_and_schedule(records):
     assert session.scalar(select(func.count()).select_from(m.MedicationSchedule))==1
 
 
-def test_written_twice_daily_requires_two_confirmed_times(records):
+def test_confirmed_times_do_not_require_matching_written_frequency(records):
     session,user,_,prescription,_=records
     item=reviewed(times=["08:00"])
     item.frequency="twice daily"
-    with pytest.raises(HTTPException) as error:m.confirm_prescription(prescription.id,[item],user,session)
-    assert error.value.status_code==422
-    assert session.scalar(select(func.count()).select_from(m.Medication))==0
+    result=m.confirm_prescription(prescription.id,[item],user,session)
+    assert len(result)==1
+    assert session.scalar(select(func.count()).select_from(m.Medication))==1
+    assert session.scalar(select(func.count()).select_from(m.MedicationSchedule))==1
 
 
 def test_blank_recurrence_without_times_saves_unscheduled_medicine(records):

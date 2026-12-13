@@ -71,7 +71,7 @@ def factual_answer(m, s, user, intent, categories, conversation=None):
         status = "active" if intent == "active" else "discontinued"
         items = [med for med in med_rows if med.status == status and (status != "active" or med.start_date <= today and (med.end_date is None or med.end_date >= today))]
         if not items: return (f"You have no {status} medications recorded for this date.", {"intent": intent})
-        return ("Your recorded " + status + " medications are:\n" + "\n".join(f"- {x.name}, {x.strength}; {x.dose_quantity:g} {x.dose_unit}; {x.frequency or 'frequency not recorded'}" for x in items), {"intent": intent})
+        return ("Your recorded " + status + " medications are:\n" + "\n".join(f"- {x.name}, {x.strength}; {x.dose_quantity:g} {x.dose_unit}; {x.frequency or 'frequency not recorded'}" + (f"; {x.meal_timing}" if getattr(x, "meal_timing", "") else "") for x in items), {"intent": intent})
     if intent in ("allergies", "conditions"):
         model = m.Allergy if intent == "allergies" else m.Condition
         rows = _rows(m, s, model, user.id)
