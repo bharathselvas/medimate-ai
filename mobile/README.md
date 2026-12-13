@@ -30,10 +30,16 @@ internet connection is needed only for the optional AI features.
 
 Flutter, Riverpod, GoRouter, `sqflite`, `flutter_local_notifications`, Google Gemini.
 
+## Install
+
+Download `MediMate-v1.0.0.apk` from the
+[latest release](https://github.com/bharathselvas/medimate-ai/releases/latest)
+on an Android phone, open it, and allow installing from that source.
+
 ## Run it
 
 ```bash
-cd frontend
+cd mobile/frontend
 flutter pub get
 flutter run
 ```
@@ -43,13 +49,13 @@ To start with sample data: `flutter run --dart-define=MEDIMATE_SEED_DEMO=true`.
 ## Build the APK
 
 ```bash
-cd frontend
+cd mobile/frontend
 flutter build apk --release
 # build/app/outputs/flutter-apk/app-release.apk
 ```
 
-The APK is signed with Flutter's debug key, which is fine for trying it out but
-not for the Play Store.
+Release signing reads `android/key.properties` (not in git). Without it, the
+build falls back to Flutter's debug key.
 
 ## Gemini key
 
@@ -64,7 +70,7 @@ containing a key: anyone can extract it.
 ## Tests
 
 ```bash
-cd frontend
+cd mobile/frontend
 flutter analyze
 flutter test   # 205 tests
 ```

@@ -4,7 +4,7 @@
 
 MediMate helps anyone taking one or several medicines keep a single accurate record of what they take, when, and how much stock they have left. Prescriptions can be photographed and transcribed by Google Gemini for human review before saving, and personal records reach the AI only for categories the user explicitly enables. It installs to a phone's home screen as a web app (PWA) with push notifications.
 
-Looking for the offline Android app? See the separate Flutter project, MediMate Mobile.
+This is the web app. The offline Android app is in [`mobile/`](../mobile/).
 
 ![React 18](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
@@ -92,8 +92,8 @@ Looking for the offline Android app? See the separate Flutter project, MediMate 
 ### 1. Clone
 
 ```bash
-git clone https://github.com/dharani25007-code/MediMate.git
-cd MediMate
+git clone https://github.com/bharathselvas/medimate-ai.git
+cd medimate-ai/web
 ```
 
 ### 2. Configure
@@ -290,7 +290,7 @@ For a public deployment (required for phone Web Push), put the stack behind HTTP
 
 ### Single-container PaaS deployment (Render, Railway, Fly.io, Cloud Run)
 
-A root [Dockerfile](Dockerfile) is also included for platforms that deploy one web service with automatic HTTPS:
+A [Dockerfile](Dockerfile) in this folder is also included for platforms that deploy one web service with automatic HTTPS (set the service's root directory to `web`):
 
 - It builds `frontend/dist` and serves both the PWA and `/api` from FastAPI on `$PORT` (default `8000`).
 - Set environment variables on your host: `DATABASE_URL` (PostgreSQL recommended so data persists across deploys), `JWT_SECRET`, `COOKIE_SECURE=true`, `DEMO_MODE=false`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`, and optionally `GEMINI_API_KEY`.
@@ -299,7 +299,7 @@ A root [Dockerfile](Dockerfile) is also included for platforms that deploy one w
 ## Project structure
 
 ```text
-MediMate/
+web/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py                 # FastAPI app: models, auth, demo data, API routes
