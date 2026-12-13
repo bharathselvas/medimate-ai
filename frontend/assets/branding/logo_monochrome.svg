@@ -1,12 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <g transform="translate(512 512) scale(0.70) translate(-512 -512)">
-  <g transform="translate(490 540) rotate(-45)">
-    <clipPath id="left"><rect x="-300" y="-150" width="300" height="300"/></clipPath>
-    <rect x="-270" y="-110" width="540" height="220" rx="110" fill="#000000"/>
-    <rect x="-270" y="-110" width="540" height="220" rx="110" fill="#000000" clip-path="url(#left)"/>
-    
-  </g>
-  <path transform="translate(752 262)" d="M0 -92 C 14.72 -14.72 14.72 -14.72 92 0 C 14.72 14.72 14.72 14.72 0 92 C -14.72 14.72 -14.72 14.72 -92 0 C -14.72 -14.72 -14.72 -14.72 0 -92 Z" fill="#000000"/>
-  <path transform="translate(842 392)" d="M0 -40 C 6.4 -6.4 6.4 -6.4 40 0 C 6.4 6.4 6.4 6.4 0 40 C -6.4 6.4 -6.4 6.4 -40 0 C -6.4 -6.4 -6.4 -6.4 0 -40 Z" fill="#000000"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <g transform="translate(256 256) scale(0.6667) translate(-256 -256)">
+  <rect x="71.68" y="71.68" width="368.64" height="368.64" rx="92.16" fill="#fff"/>
+  <rect x="220.16" y="143.36" width="71.68" height="225.28" rx="20.48" fill="#000"/>
+  <rect x="143.36" y="220.16" width="225.28" height="71.68" rx="20.48" fill="#000"/>
+  <circle cx="368.64" cy="122.88" r="30.72" fill="#000"/>
   </g>
 </svg>

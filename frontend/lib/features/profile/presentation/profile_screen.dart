@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/widgets/feedback_widgets.dart';
 import '../../home/providers.dart';
@@ -9,7 +10,6 @@ import '../../reminders/providers.dart';
 import '../data/profile_models.dart';
 import '../data/profile_repository_exception.dart';
 import '../providers.dart';
-import 'gemini_key_card.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -32,6 +32,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             tooltip: 'Refresh profile',
             onPressed: () => _refresh(),
             icon: const Icon(Icons.refresh),
+          ),
+          IconButton(
+            tooltip: 'Settings',
+            onPressed: () => context.push('/settings'),
+            icon: const Icon(Icons.settings_outlined),
           ),
         ],
       ),
@@ -147,10 +152,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   onDelete: () => _deleteCondition(condition),
                   deleting: _deleting,
                 ),
-            const SizedBox(height: 22),
-            const SectionHeading('AI features (Gemini)'),
-            const SizedBox(height: 8),
-            const GeminiKeyCard(),
           ],
         ),
       ),

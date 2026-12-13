@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../core/widgets/feedback_widgets.dart';
 import '../../knowledge/data/knowledge_repository.dart';
@@ -41,6 +42,7 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
   bool _conversationUnavailable = false;
   bool _retryableMessage = false;
   String? _errorMessage;
+  bool _needsKey = false;
   int _loadGeneration = 0;
 
   @override
@@ -185,6 +187,10 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
       final sessionUnavailable = _isNotFound(error);
       setState(() {
         _sending = false;
+        _needsKey =
+            error is ChatException &&
+            (error.code == ChatError.notConfigured ||
+                error.code == ChatError.authentication);
         _conversationUnavailable = sessionUnavailable;
         _retryableMessage = !sessionUnavailable;
         if (sessionUnavailable) {
@@ -701,14 +707,18 @@ class _AssistantScreenState extends ConsumerState<AssistantScreen> {
           if (_errorMessage != null)
             _InlineNotice(
               message: _errorMessage!,
-              actionLabel: _retryableMessage
+              actionLabel: _retryableMessage && _needsKey
+                  ? 'Open Settings'
+                  : _retryableMessage
                   ? 'Retry'
                   : _historyLoadFailed
                   ? 'Reload'
                   : _conversationUnavailable
                   ? 'New chat'
                   : null,
-              onPressed: _retryableMessage
+              onPressed: _retryableMessage && _needsKey
+                  ? () => context.push('/settings')
+                  : _retryableMessage
                   ? _send
                   : _historyLoadFailed
                   ? _retryHistory

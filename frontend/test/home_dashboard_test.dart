@@ -139,10 +139,7 @@ void main() {
     expect(find.byKey(const Key('home-view-reminders')), findsOneWidget);
     expect(find.byKey(const Key('home-action-add-medicine')), findsOneWidget);
     expect(find.byTooltip('Scan prescription'), findsOneWidget);
-    expect(find.byKey(const Key('nav-My Medicines')), findsOneWidget);
-    await tester.tap(find.byKey(const Key('nav-More')));
-    await tester.pumpAndSettle();
-    for (final label in ['AI Assistant', 'Safety', 'Profile']) {
+    for (final label in ['My Medicines', 'AI Assistant', 'Safety', 'Profile']) {
       expect(find.byKey(Key('nav-$label')), findsOneWidget);
     }
 

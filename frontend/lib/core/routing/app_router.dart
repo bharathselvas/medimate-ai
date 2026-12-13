@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../features/assistant/presentation/assistant_screen.dart';
+import '../widgets/app_logo.dart';
+import '../../features/settings/settings_screen.dart';
 import '../../features/home/presentation/home_screen.dart';
 import '../../features/medications/presentation/medications_screen.dart';
 import '../../features/medications/presentation/medication_detail_screen.dart';
@@ -154,6 +156,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const RemindersScreen(),
       ),
       GoRoute(
+        path: '/settings',
+        builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
         path: '/reminder-settings',
         builder: (context, state) => const ReminderSettingsScreen(),
       ),
@@ -220,11 +226,13 @@ class AppNavigationShell extends StatelessWidget {
       'My Medicines',
       Icons.medication_outlined,
       Icons.medication,
+      shortLabel: 'Medicines',
     ),
     _NavigationDestination(
       'AI Assistant',
       Icons.chat_bubble_outline,
       Icons.chat_bubble,
+      shortLabel: 'Assistant',
     ),
     _NavigationDestination(
       'Safety',
@@ -247,13 +255,9 @@ class AppNavigationShell extends StatelessWidget {
                 labelType: constraints.maxWidth >= 1100
                     ? NavigationRailLabelType.all
                     : NavigationRailLabelType.selected,
-                leading: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 18),
-                  child: Icon(
-                    Icons.health_and_safety_outlined,
-                    color: Theme.of(context).colorScheme.primary,
-                    size: 30,
-                  ),
+                leading: const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 18),
+                  child: AppLogo(size: 40),
                 ),
                 destinations: [
                   for (final item in _destinations)
@@ -270,63 +274,26 @@ class AppNavigationShell extends StatelessWidget {
           ),
         );
       }
-      // Phones show three large targets; the rest sit behind "More".
       return Scaffold(
         body: navigationShell,
         bottomNavigationBar: NavigationBar(
           height: 80,
-          selectedIndex: navigationShell.currentIndex < _primaryCount
-              ? navigationShell.currentIndex
-              : _primaryCount,
-          onDestinationSelected: (index) =>
-              index < _primaryCount ? _goToBranch(index) : _showMore(context),
+          selectedIndex: navigationShell.currentIndex,
+          onDestinationSelected: _goToBranch,
           destinations: [
-            for (final item in _destinations.take(_primaryCount))
+            for (final item in _destinations)
               NavigationDestination(
                 key: Key('nav-${item.label}'),
                 icon: Icon(item.icon),
                 selectedIcon: Icon(item.selectedIcon),
-                label: item.label,
+                label: item.shortLabel ?? item.label,
+                tooltip: item.label,
               ),
-            const NavigationDestination(
-              key: Key('nav-More'),
-              icon: Icon(Icons.more_horiz),
-              label: 'More',
-            ),
           ],
         ),
       );
     },
   );
-
-  static const _primaryCount = 2;
-
-  void _showMore(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (var i = _primaryCount; i < _destinations.length; i++)
-              ListTile(
-                key: Key('nav-${_destinations[i].label}'),
-                leading: Icon(_destinations[i].icon, size: 32),
-                title: Text(
-                  _destinations[i].label,
-                  style: Theme.of(context).textTheme.titleLarge,
-                ),
-                minTileHeight: 64,
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  _goToBranch(i);
-                },
-              ),
-          ],
-        ),
-      ),
-    );
-  }
 
   void _goToBranch(int index) {
     navigationShell.goBranch(
@@ -337,9 +304,17 @@ class AppNavigationShell extends StatelessWidget {
 }
 
 class _NavigationDestination {
-  const _NavigationDestination(this.label, this.icon, this.selectedIcon);
+  const _NavigationDestination(
+    this.label,
+    this.icon,
+    this.selectedIcon, {
+    this.shortLabel,
+  });
 
   final String label;
   final IconData icon;
   final IconData selectedIcon;
+
+  /// Used under the phone's bottom bar, where five long names would wrap.
+  final String? shortLabel;
 }

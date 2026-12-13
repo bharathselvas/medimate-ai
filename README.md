@@ -1,4 +1,4 @@
-# MediMate Mobile
+# <img src="frontend/assets/branding/logo.svg" alt="" width="40" align="top"> MediMate Mobile
 
 > An offline medicine reminder for Android, designed to be easy for older people.
 
@@ -11,7 +11,6 @@ internet connection is needed only for the optional AI features.
 
 <p>
   <img src="docs/screenshots/today.png" alt="Today screen" width="280">
-  <img src="docs/screenshots/more.png" alt="More menu" width="280">
 </p>
 
 > [!IMPORTANT]
@@ -54,16 +53,20 @@ not for the Play Store.
 
 ## Gemini key
 
-Enter your own key in the app under **More → Profile → AI features**. It stays
-on your phone. Do not build a shared APK with `--dart-define` or
-`config/secrets.json` containing a key: anyone can extract it.
+The app works without one. To use prescription scan and the assistant, each
+user adds their own free key from <https://aistudio.google.com/apikey>:
+tap the gear icon, paste the key, and save. The app checks it with Google and
+keeps it only on that phone.
+
+Do not build a shared APK with `--dart-define` or `config/secrets.json`
+containing a key: anyone can extract it.
 
 ## Tests
 
 ```bash
 cd frontend
 flutter analyze
-flutter test   # 203 tests
+flutter test   # 205 tests
 ```
 
 ## Limitations

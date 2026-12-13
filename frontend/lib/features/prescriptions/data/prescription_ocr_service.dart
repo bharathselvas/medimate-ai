@@ -67,7 +67,7 @@ class PrescriptionOcrService {
         _placeholderKeys.contains(normalizedKey.toLowerCase())) {
       throw const PrescriptionOcrException(
         PrescriptionOcrError.notConfigured,
-        'Prescription OCR is not configured. Add your Gemini API key in Profile.',
+        'Prescription OCR is not configured. Add your Gemini API key in Settings.',
       );
     }
     if (imageBytes.isEmpty || imageBytes.length > maxPrescriptionImageBytes) {
@@ -134,13 +134,13 @@ class PrescriptionOcrService {
         if (statusCode == 401 || statusCode == 403) {
           throw const PrescriptionOcrException(
             PrescriptionOcrError.authentication,
-            'Gemini rejected the API key. Check the key in Profile.',
+            'Gemini rejected the API key. Check the key in Settings.',
           );
         }
         if (statusCode == 400 && _isInvalidApiKey(response.data)) {
           throw const PrescriptionOcrException(
             PrescriptionOcrError.authentication,
-            'Gemini rejected the API key. Check the key in Profile.',
+            'Gemini rejected the API key. Check the key in Settings.',
           );
         }
         if (statusCode == 429) {

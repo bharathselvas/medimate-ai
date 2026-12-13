@@ -182,7 +182,13 @@ class _PrescriptionReviewScreenState
       }
     } on Exception catch (error) {
       if (started) await repository.markExtractionFailed(record.id);
-      if (mounted) _showMessage(prescriptionErrorMessage(error), error: true);
+      if (mounted) {
+        _showMessage(
+          prescriptionErrorMessage(error),
+          error: true,
+          settings: needsGeminiKey(error),
+        );
+      }
     } finally {
       if (mounted) setState(() => _extracting = false);
     }
@@ -233,11 +239,23 @@ class _PrescriptionReviewScreenState
     }
   }
 
-  void _showMessage(String message, {bool error = false}) {
+  void _showMessage(
+    String message, {
+    bool error = false,
+    bool settings = false,
+  }) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
         backgroundColor: error ? Theme.of(context).colorScheme.error : null,
+        persist: false,
+        action: settings
+            ? SnackBarAction(
+                label: 'Open Settings',
+                textColor: Theme.of(context).colorScheme.onError,
+                onPressed: () => context.push('/settings'),
+              )
+            : null,
       ),
     );
   }

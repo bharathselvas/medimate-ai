@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../core/errors/app_exception.dart';
+import '../../../core/widgets/app_logo.dart';
 import '../../../core/widgets/feedback_widgets.dart';
 import '../../medications/data/management_refresh.dart';
 import '../../medications/data/medication_management_models.dart';
@@ -34,7 +35,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('MediMate'),
+        title: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppLogo(),
+            SizedBox(width: 10),
+            Flexible(child: Text('MediMate')),
+          ],
+        ),
         actions: [
           IconButton(
             key: const Key('home-view-reminders'),
@@ -53,7 +61,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             onPressed: () => context.push('/medicines/new'),
             icon: const Icon(Icons.add_circle_outline),
           ),
-          const SizedBox(width: 8),
+          IconButton(
+            key: const Key('home-settings'),
+            tooltip: 'Settings',
+            onPressed: () => context.push('/settings'),
+            icon: const Icon(Icons.settings_outlined),
+          ),
         ],
       ),
       body: Center(

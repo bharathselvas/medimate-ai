@@ -1,3 +1,5 @@
+import 'prescription_ocr_errors.dart';
+
 enum PrescriptionRepositoryError {
   invalidInput,
   notFound,
@@ -26,3 +28,9 @@ String prescriptionErrorMessage(Object error) {
   }
   return 'The prescription could not be saved. Please try again.';
 }
+
+/// Whether the user can fix this by adding or correcting their Gemini key.
+bool needsGeminiKey(Object error) =>
+    error is PrescriptionOcrException &&
+    (error.code == PrescriptionOcrError.notConfigured ||
+        error.code == PrescriptionOcrError.authentication);

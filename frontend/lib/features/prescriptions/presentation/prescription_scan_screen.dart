@@ -24,6 +24,7 @@ class _PrescriptionScanScreenState
   int? _prescriptionId;
   bool _busy = false;
   String? _error;
+  bool _needsKey = false;
 
   Future<void> _selectImage(PrescriptionImageSource source) async {
     setState(() {
@@ -84,6 +85,7 @@ class _PrescriptionScanScreenState
     setState(() {
       _busy = true;
       _error = null;
+      _needsKey = false;
     });
 
     try {
@@ -112,6 +114,7 @@ class _PrescriptionScanScreenState
       setState(() {
         _prescriptionId = prescriptionId;
         _error = prescriptionErrorMessage(error);
+        _needsKey = needsGeminiKey(error);
       });
       if (prescriptionId != null) {
         ref
@@ -258,7 +261,17 @@ class _PrescriptionScanScreenState
                   color: Theme.of(context).colorScheme.errorContainer,
                   child: Padding(
                     padding: const EdgeInsets.all(16),
-                    child: Text(_error!),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(_error!),
+                        if (_needsKey)
+                          TextButton(
+                            onPressed: () => context.push('/settings'),
+                            child: const Text('Open Settings'),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ],
