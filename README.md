@@ -46,5 +46,6 @@ Details, configuration and tests: [web/README.md](web/README.md) and
 
 ## License
 
-No license file is included, so all rights are reserved.
+[GNU GPL v3](LICENSE). You're free to use, change and share it. If you share a
+changed version, you must share its source code under the same licence too.
 Built by [@bharathselvas](https://github.com/bharathselvas).
